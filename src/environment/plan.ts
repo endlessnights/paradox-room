@@ -57,12 +57,10 @@ export function hallAt(x: number, y: number, z: number): HallSpec | null {
   return null;
 }
 
-const CENTRE = ['atrium', 'lounge', 'cosmos'], SIDE = [['optics', 'topology', 'quantum'], ['illusions', 'chaos', 'waves']], GALLERY = [['mathart', 'fourd'], ['fractals', 'noneuclid']];
-/** Which halls can be seen from a hall through its doorways, over its railing and across the atrium. Walls hide the rest. */
-export function hallsInSight(from: string): Set<string> {
-  const out = new Set<string>([from]);
-  if (CENTRE.includes(from)) { for (const g of [CENTRE, ...SIDE, ...GALLERY]) for (const h of g) out.add(h); return out; }
-  SIDE.forEach((row, k) => { const i = row.indexOf(from); if (i < 0) return; for (const h of [...CENTRE, ...row, ...(i === 1 ? SIDE[1 - k] : [SIDE[1 - k][i], SIDE[1 - k][1]]), GALLERY[1 - k][0]]) out.add(h); });
-  GALLERY.forEach((row, k) => { const i = row.indexOf(from); if (i < 0) return; for (const h of [...CENTRE, ...row, ...(i ? [GALLERY[1 - k][0]] : GALLERY[1 - k])]) out.add(h); if (i === 0) for (const h of SIDE[1 - k]) out.add(h); });
-  return out;
+/** How far a flying visitor may go: metres from the walls and above the dome, and metres below the floor. */
+export const ROAM = { out: 15, above: 15, below: 3, onFoot: 1 } as const;
+/** True where a visitor is lost: deep under the floor, far outside, or outside the walls without flying, where there is nothing to walk on. */
+export function astray(x: number, y: number, z: number, fly: boolean): boolean {
+  const m = fly ? ROAM.out : ROAM.onFoot;
+  return !(y > -ROAM.below && y < PLAN.domeY + PLAN.domeH + ROAM.above && Math.abs(x) < PLAN.halfX + m && Math.abs(z) < PLAN.halfZ + m);
 }

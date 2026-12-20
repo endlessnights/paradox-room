@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { alone } from './views';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
@@ -14,6 +15,9 @@ export class Pipeline {
   readonly exposure = uniform(1);
   readonly bloomStrength = uniform(0.32);
   readonly vignette = uniform(0.22);
+  readonly grain = uniform(1);
+  readonly fringe = uniform(0);
+  readonly sharpen = uniform(0);
   readonly focus = uniform(3);
   readonly focalRange = uniform(2);
   readonly bokeh = uniform(0);
@@ -23,7 +27,7 @@ export class Pipeline {
   readonly fade = uniform(1);
   private rp: THREE.RenderPipeline | null = null;
   private scenePass: any = null;
-  private dofOn = false;
+  private dofOn = false; private scale = 1;
   private profile!: QualityProfile;
 
   constructor(private renderer: THREE.WebGPURenderer, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, private sun: THREE.DirectionalLight, private webgpu: boolean) {}
@@ -32,12 +36,12 @@ export class Pipeline {
     this.profile = profile; this.dofOn = useDof;
     this.rp?.dispose(); this.scenePass?.dispose?.();
     const samples = this.webgpu ? profile.msaa : 0;
-    const sp = (this.scenePass = pass(this.scene, this.camera, { samples }));
+    const sp = (this.scenePass = pass(this.scene, this.camera, { samples })); sp.setResolutionScale(this.scale);
     const color = sp.getTextureNode('output'), depth = sp.getTextureNode('depth');
     let c: N = color.rgb;
     if (profile.ao && this.webgpu) {
       const a: any = ao(depth, null as any, this.camera);
-      a.resolutionScale = profile.level >= 4 ? 0.75 : 0.5;
+      a.resolutionScale = profile.aoScale;
       a.radius.value = 0.45; a.thickness.value = 0.6; a.distanceExponent.value = 1.4; a.scale.value = 1.15; a.samples.value = profile.aoSamples;
       // Glowing things keep their full brightness.
       const k = mix(a.getTextureNode().r, float(1), smoothstep(0.9, 2.2, luminance(color.rgb)));
@@ -45,7 +49,7 @@ export class Pipeline {
     }
     if (profile.godrays && this.webgpu) {
       const g: any = godrays(depth, this.camera, this.sun);
-      g.density.value = 0.55; g.maxDensity.value = 0.45; g.distanceAttenuation.value = 1.5; g.raymarchSteps.value = profile.level >= 4 ? 48 : 30;
+      g.density.value = 0.55; g.maxDensity.value = 0.45; g.distanceAttenuation.value = 1.5; g.raymarchSteps.value = profile.raySlices;
       c = c.add(g.getTextureNode().r.mul(this.godrayStrength).mul(uniform(this.sun.color)));
     }
     c = c.mul(this.exposure);
@@ -64,15 +68,28 @@ export class Pipeline {
     c = mix(vec3(l), c, this.saturation).max(0);
     const d = screenUV.sub(0.5);
     c = c.mul(float(1).sub(dot(d, d).mul(this.vignette).mul(2)));
+    this.renderer.toneMapping = [THREE.AgXToneMapping, THREE.ACESFilmicToneMapping, THREE.NeutralToneMapping][profile.toneMap] ?? THREE.AgXToneMapping;
     let out: N = renderOutput(vec4(c, 1));
     if (profile.smaa) out = smaa(out);
+    if (profile.fringe > 0 || profile.sharpen > 0) out = this.lens(out);
     const mid = out.rgb.sub(0.5).mul(this.contrast).add(0.5);
-    const grain = interleavedGradientNoise(screenCoordinate.add(fract(time).mul(61))).sub(0.5).mul(1 / 170);
+    const grain = interleavedGradientNoise(screenCoordinate.add(fract(time).mul(61))).sub(0.5).mul(this.grain).mul(1 / 170);
     const rp = new THREE.RenderPipeline(this.renderer);
     rp.outputColorTransform = false;
     rp.outputNode = vec4(mid.add(grain).mul(this.fade), 1);
     return rp;
   }
+  /** Colour fringes that grow towards the edge, and sharpening held within the range of the neighbours, so that edges get no halo. */
+  private lens(image: N): N {
+    const tex: N = TSL.convertToTexture(image), uv = screenUV, px = TSL.vec2(1).div(TSL.screenSize), shift = uv.sub(0.5).mul(dot(uv.sub(0.5), uv.sub(0.5))).mul(this.fringe).mul(0.03), at = (u: N): N => tex.sample(u).rgb;
+    const m = vec3(at(uv.add(shift)).r, at(uv).g, at(uv.sub(shift)).b), a = at(uv.add(px.mul(TSL.vec2(1, 0)))), b = at(uv.sub(px.mul(TSL.vec2(1, 0)))), c = at(uv.add(px.mul(TSL.vec2(0, 1)))), d = at(uv.sub(px.mul(TSL.vec2(0, 1))));
+    const lo = TSL.min(m, TSL.min(TSL.min(a, b), TSL.min(c, d))), hi = TSL.max(m, TSL.max(TSL.max(a, b), TSL.max(c, d)));
+    return vec4(m.add(m.mul(4).sub(a).sub(b).sub(c).sub(d).mul(this.sharpen).mul(0.45)).clamp(lo, hi), 1);
+  }
+  /** Strength of everything that needs no new shader. */
+  grade(p: QualityProfile): void { this.bloomStrength.value = p.bloomPower; this.vignette.value = p.vignette; this.grain.value = p.grain; this.fringe.value = p.fringe; this.sharpen.value = p.sharpen; }
+  /** Share of the window's resolution at which the museum is drawn; the picture is stretched to the window afterwards. */
+  setScale(k: number): void { this.scale = k; this.scenePass?.setResolutionScale(k); }
   setDof(on: boolean): void { if (on !== this.dofOn) this.build(this.profile, on); }
   /** Compiles the pipelines of everything visible on worker threads instead of stalling the first frame. */
   async precompile(): Promise<void> { await this.scenePass.compileAsync(this.renderer); }
@@ -85,10 +102,12 @@ export class Pipeline {
     for (const x of all) { const m = (x as THREE.Mesh).material as THREE.Material; if (seen.has(m)) rest.push(x); else { seen.add(m); first.push(x); } }
     let t0 = performance.now();
     for (const x of [...first, ...rest]) {
-      const t = r.getRenderTarget(), m = r.getMRT(), kids = x.children;
-      r.setRenderTarget(p.renderTarget); r.setMRT(p._mrt); x.children = []; // one object at a time
-      let job: Promise<void>; try { job = (r as any).compileAsync(x, this.camera, this.scene); } finally { x.children = kids; r.setRenderTarget(t); r.setMRT(m); }
-      await job; this.release();
+      await alone(() => {
+        const t = r.getRenderTarget(), m = r.getMRT(), kids = x.children;
+        r.setRenderTarget(p.renderTarget); r.setMRT(p._mrt); x.children = []; // one object at a time
+        try { return (r as any).compileAsync(x, this.camera, this.scene); } finally { x.children = kids; r.setRenderTarget(t); r.setMRT(m); }
+      });
+      this.release();
       if (pause && performance.now() - t0 > 12) { await pause(); t0 = performance.now(); }
     }
     o.visible = true;

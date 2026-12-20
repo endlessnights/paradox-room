@@ -78,6 +78,9 @@ export class PortalSystem {
   /** Virtual eye positions of the portals rendered this frame; the scheduler keeps what they see awake. */
   readonly viewpoints: THREE.Vector3[] = [];
   rendered = 0;
+  /** Temporary ceiling for views inside views. */
+  depthLimit = 9;
+  onCamera: (c: THREE.Camera) => void = () => {};
   private cams: THREE.PerspectiveCamera[] = [];
   private quality!: QualityProfile;
   private prevEye = new THREE.Vector3();
@@ -105,7 +108,7 @@ export class PortalSystem {
     return crossed;
   }
 
-  private cam(i: number): THREE.PerspectiveCamera { while (this.cams.length <= i) { const c = new THREE.PerspectiveCamera(); c.matrixAutoUpdate = false; this.cams.push(c); } return this.cams[i]; }
+  private cam(i: number): THREE.PerspectiveCamera { while (this.cams.length <= i) { const c = new THREE.PerspectiveCamera(); c.matrixAutoUpdate = false; this.onCamera(c); this.cams.push(c); } return this.cams[i]; }
   private virtual(level: number, base: THREE.PerspectiveCamera, p: Portal): THREE.PerspectiveCamera {
     const c = this.cam(level);
     c.coordinateSystem = base.coordinateSystem; (c as any)._reversedDepth = (base as any)._reversedDepth;
@@ -150,7 +153,7 @@ export class PortalSystem {
     r.setMRT(null); r.autoClear = true;
     r.getDrawingBufferSize(_size);
     // With several openings in view the recursion budget is shared.
-    const depth = Math.max(1, Math.min(this.quality.portalDepth, list.length > 2 ? 2 : 9));
+    const depth = Math.max(1, Math.min(this.quality.portalDepth, this.depthLimit, list.length > 2 ? 2 : 9));
     list.sort((a, b) => a.local(_e.setFromMatrixPosition(camera.matrixWorld), new THREE.Vector3()).length() - b.local(_e, new THREE.Vector3()).length());
     const near = list.slice(0, 4).filter((p) => this.level(p, camera, 0, Math.min(depth, p.o.maxDepth)));
     for (const p of near) { p.map.value = p.targets[0].texture; p.fogMix.value = 0; }

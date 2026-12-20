@@ -8,6 +8,9 @@ import type { ModelKit, Place } from '../geometry/kit';
 
 export const INK = { bg: '#0b0f0e', grid: 'rgba(170,200,180,.16)', axis: 'rgba(220,235,220,.5)', text: '#dfe9dc', amber: '#ffb44a', teal: '#57d6c2', red: '#ff6a4d', blue: '#6fb0ff', violet: '#c79bff', green: '#8be07a', white: '#f4f1e6' } as const;
 
+/** How often all instrument screens are redrawn, relative to what each of them asks for. */
+export const SCREENS = { rate: 1 };
+
 export class Screen {
   readonly canvas = document.createElement('canvas');
   readonly g: CanvasRenderingContext2D;
@@ -28,7 +31,7 @@ export class Screen {
   invalidate(): void { this.force = true; }
   /** Draws at most `hz` times per second; `dt` is real time. Returns true when it was drawn. */
   draw(dt: number, fn: (g: CanvasRenderingContext2D, W: number, H: number) => void, near = true): boolean {
-    this.wait -= dt; if (!this.force && (this.wait > 0 || !near)) return false; this.wait = 1 / this.hz; this.force = false;
+    this.wait -= dt; if (!this.force && (this.wait > 0 || !near)) return false; this.wait = 1 / (this.hz * SCREENS.rate); this.force = false;
     const g = this.g; g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.fillStyle = INK.bg; g.fillRect(0, 0, this.W, this.H); fn(g, this.W, this.H); g.restore(); this.texture.needsUpdate = true; return true;
   }
   dispose(): void { this.off(); this.texture.dispose(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>Paradox Room · администрирование</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b0f0e; --panel: #131a18; --line: #26332f; --text: #dfe9dc; --dim: #8fa39a; --amber: #ffb44a; --teal: #57d6c2; --red: #ff6a4d; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  h1 { font-weight: 600; font-size: 22px; margin: 0 0 4px; } h2 { font-size: 16px; color: var(--amber); margin: 28px 0 10px; font-weight: 600; }
+  .note { color: var(--dim); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .card b { display: block; font-size: 22px; font-weight: 600; color: var(--teal); } .card span { color: var(--dim); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); font-size: 14px; } th { color: var(--dim); font-weight: 500; }
+  button, input { font: inherit; } button { background: #1d2724; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  button.danger { border-color: #5a2a22; color: var(--red); } input { background: #0f1513; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; width: 320px; }
+  .st-active { color: var(--teal); } .st-lead_away { color: var(--amber); } .st-empty { color: var(--red); }
+  #login { display: flex; gap: 8px; align-items: center; margin-top: 20px; } .err { color: var(--red); }
+</style>
+</head>
+<body><main>
+  <h1>Paradox Room · групповой сервер</h1><p class="note">Закрытая страница владельца инсталляции. Токен задаётся переменной ADMIN_TOKEN и хранится только в этой вкладке.</p>
+  <form id="login" hidden><input id="tok" type="password" autocomplete="off" placeholder="ADMIN_TOKEN"><button>Войти</button><span id="lerr" class="err"></span></form>
+  <section id="app" hidden>
+    <h2>Сейчас</h2><div class="grid" id="live"></div>
+    <h2>Активные комнаты</h2>
+    <table><thead><tr><th>Комната</th><th>Создана</th><th>Идёт</th><th>Участники</th><th>Максимум</th><th>Локация</th><th>Статус</th><th></th></tr></thead><tbody id="rooms"></tbody></table>
+    <h2>Индивидуальные посещения</h2><div class="grid" id="solo"></div>
+    <h2>Групповые занятия</h2><div class="grid" id="group"></div>
+    <h2>По дням (UTC)</h2><table><thead><tr><th>День</th><th>Индивидуальные</th><th>Подключения к группам</th></tr></thead><tbody id="days"></tbody></table>
+    <p class="note" id="note"></p>
+    <p><button id="out">Выйти</button></p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id), el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = String(text); if (cls) e.className = cls; return e; };
+let token = sessionStorage.getItem('paradox-admin') || '';
+const api = async (path, method = 'GET') => { const r = await fetch(path, { method, headers: { authorization: 'Bearer ' + token } }); if (r.status === 401 || r.status === 429) { throw new Error(r.status === 429 ? 'Слишком много попыток, подождите' : 'Неверный токен'); } if (!r.ok) throw new Error('Ошибка ' + r.status); return r.json(); };
+const dur = (s) => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} ч ${m} мин` : m ? `${m} мин ${s % 60} с` : `${s} с`; };
+const cards = (box, list) => box.replaceChildren(...list.map(([k, v]) => { const c = el('div', undefined, 'card'); c.append(el('b', v), el('span', k)); return c; }));
+const STATUS = { active: 'активная', lead_away: 'ведущий отсутствует', empty: 'ожидает автоудаления' };
+async function draw() {
+  const [s, rooms] = await Promise.all([api('/api/admin/stats'), api('/api/admin/rooms')]);
+  cards($('live'), [['комнат занято', `${s.live.rooms} / ${s.live.maxRooms}`], ['подключений сейчас', s.live.connections], ['открытых индивидуальных визитов', s.solo.open], ['пик одновременно в группах', s.group.peakConcurrent]]);
+  $('rooms').replaceChildren(...(rooms.length ? rooms.map((r) => { const tr = el('tr'); const st = el('td', STATUS[r.status] + (r.deletesIn !== null ? ` · через ${dur(r.deletesIn)}` : ''), 'st-' + r.status); const b = el('button', 'Завершить', 'danger'); b.onclick = async () => { if (confirm(`Завершить комнату «${r.title}»? Все участники будут отключены.`)) { await api(`/api/admin/rooms/${r.id}/close`, 'POST'); draw(); } }; const act = el('td'); act.append(b); tr.append(el('td', `${r.title} (${r.id})`), el('td', new Date(r.created).toLocaleString()), el('td', dur(r.seconds)), el('td', `${r.online} в сети / ${r.seats} мест`), el('td', r.peak), el('td', r.hall || '—'), st, act); return tr; }) : [(() => { const tr = el('tr'), td = el('td', 'Нет активных комнат'); td.colSpan = 8; tr.append(td); return tr; })()]));
+  cards($('solo'), [['всего посещений', s.solo.visits], ['сегодня', s.solo.today], ['за 7 дней', s.solo.week], ['за 30 дней', s.solo.month], ['средняя длительность ≈', dur(s.solo.meanSeconds)], ['медианная длительность ≈', dur(s.solo.medianSeconds)]]);
+  cards($('group'), [['создано сессий', s.group.created], ['завершено', s.group.ended], ['подключений всего', s.group.joins], ['подключений за 7 дней', s.group.joinsWeek], ['средняя длительность', dur(s.group.meanSeconds)], ['участников в среднем (пик комнаты)', s.group.meanPeak], ['максимум в комнате', s.group.maxPeak]]);
+  $('days').replaceChildren(...s.days.slice().reverse().map((d) => { const tr = el('tr'); tr.append(el('td', d.day), el('td', d.solo), el('td', d.group)); return tr; }));
+  $('note').textContent = (s.enabled ? '' : 'Сбор статистики выключен (STATS_ENABLED=false). ') + 'Длительность визитов оценивается по сигналам раз в минуту и не является точным измерением.';
+}
+async function enter() { try { await draw(); $('login').hidden = true; $('app').hidden = false; clearInterval(window.t); window.t = setInterval(() => draw().catch(() => {}), 5000); } catch (e) { $('app').hidden = true; $('login').hidden = false; $('lerr').textContent = token ? e.message : ''; } }
+$('login').onsubmit = (e) => { e.preventDefault(); token = $('tok').value.trim(); sessionStorage.setItem('paradox-admin', token); enter(); };
+$('out').onclick = () => { sessionStorage.removeItem('paradox-admin'); token = ''; location.reload(); };
+enter();
+</script>
+</body></html>

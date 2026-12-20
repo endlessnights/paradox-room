@@ -75,7 +75,9 @@ export class EmWave extends Experiment {
   protected onReset(): void { this.gridX = 0.34; }
   protected getState(): unknown { return +this.gridX.toFixed(3); }
   protected setState(v: any): void { if (Number.isFinite(v)) this.gridX = THREE.MathUtils.clamp(v, X0 + 0.25, X1 - 0.2); }
-  protected tick(dt: number): void { this.phase += dt * this.num('speed') * 2.6 * Math.min(1.6, 0.6 / this.num('lambda')); if (this.phase > 2000 * Math.PI) this.phase -= 2000 * Math.PI; }
+  /** The phase is exact for any length of time. */
+  protected skip(seconds: number): boolean { this.tick(seconds); return true; }
+  protected tick(dt: number): void { this.phase += dt * this.num('speed') * 2.6 * Math.min(1.6, 0.6 / this.num('lambda')); if (this.phase > 2000 * Math.PI) this.phase %= 2000 * Math.PI; }
   protected frame(dt: number, i: FrameInfo): void {
     const j = this.wave(), k = (2 * Math.PI) / this.num('lambda'), on = this.params.bool('grid'), mag = this.params.bool('magnetic'), P = this.phase % (2 * Math.PI); this.u.k.value = k; this.u.t.value = P; this.u.amp.value = Math.max(0.12, Math.abs(j.y));
     for (let n = 0; n < N; n++) { const x = X0 + (n / (N - 1)) * (X1 - X0), [y, z] = this.at(j, x, k * (x - AX) - P, on); this.e.set(n, x, Y, 0, 0, y * AMP, z * AMP, 0.0042); this.b.set(n, x, Y, 0, 0, -z * AMP, y * AMP, 0.0034); this.e.color(n, AMBER); this.b.color(n, BLUE); } this.e.flush(); this.b.flush(); this.b.mesh.visible = mag;

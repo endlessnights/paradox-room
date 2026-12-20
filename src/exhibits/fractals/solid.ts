@@ -1,4 +1,5 @@
 /** Solid fractals followed by rays inside an ordinary mesh, and a camera that flies close to their surface. */
+import { perView } from '../../rendering/fastpath';
 import * as THREE from 'three/webgpu';
 import { TSL, type N } from '../../rendering/tsl';
 import { GLOW } from '../../rendering/adapt';
@@ -34,8 +35,8 @@ export class FractalSolid {
   constructor(readonly o: FractalLook) {
     this.unit = uniform(o.unit); const inv = new THREE.Matrix4(), q = new THREE.Vector3(), v2 = new THREE.Vector2();
     // the eye in the space of the formula is computed in 64 bits; in world coordinates 32 bits would be spent on the position of the building
-    const eye = uniform(new THREE.Vector3()).onObjectUpdate(({ object, camera }: any, self: any) => self.value.copy(q.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inv.copy(object.matrixWorld).invert()).divideScalar(this.unit.value)));
-    const pix = uniform(0.001).onObjectUpdate(({ camera, renderer }: any) => (2 / camera.projectionMatrix.elements[5] / Math.max(200, renderer.getDrawingBufferSize(v2).y)) * 0.85);
+    const eye = perView(uniform(new THREE.Vector3())).onObjectUpdate(({ object, camera }: any, self: any) => self.value.copy(q.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inv.copy(object.matrixWorld).invert()).divideScalar(this.unit.value)));
+    const pix = perView(uniform(0.001)).onObjectUpdate(({ camera, renderer }: any) => (2 / camera.projectionMatrix.elements[5] / Math.max(200, renderer.getDrawingBufferSize(v2).y)) * 0.85);
     const m = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide }), map = Fn(([p]: N[]) => vec4(o.map(p))), size = float(o.ball ?? 1).div(this.unit), half = vec3(...(o.box ?? [1, 1, 1])).div(this.unit);
     const ray = () => {
       const ro = eye, rd = normalize(positionLocal.div(this.unit).sub(ro)).toVar();

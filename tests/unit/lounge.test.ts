@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amplitude, plane, step, turnHours, turnRate, type Bob } from '../../src/science/foucault';
+import { amplitude, plane, step, turnHours, turnRate, turned, type Bob } from '../../src/science/foucault';
 import { partials } from '../../src/science/shepard';
 describe('Foucault pendulum', () => {
   it('needs a day at the pole and 32 hours in Switzerland', () => { expect(turnHours(90)).toBeCloseTo(23.934, 2); expect(turnHours(47.4)).toBeCloseTo(32.5, 1); expect(turnHours(0)).toBe(Infinity); });
@@ -13,3 +13,10 @@ describe('Foucault pendulum', () => {
   });
 });
 describe('Shepard tone', () => { it('is the same after an octave and silent at the ends', () => { const a = partials(0.3), b = partials(1.3); a.forEach((x, i) => expect(b[i].f).toBeCloseTo(x.f, 6)); expect(partials(0)[0].a).toBeLessThan(0.01); expect(partials(0.999)[8].a).toBeLessThan(0.01); }); });
+
+describe('the pendulum while nobody looks', () => {
+  it('turning the swing at once gives what the steps would have given', () => {
+    const w0 = 2, w = turnRate(50, 800); let b: Bob = { x: 1, y: 0, vx: 0, vy: 0 }; const period = (2 * Math.PI) / w0, n = 4000, T = period * 10; const start = { ...b };
+    for (let i = 0; i < n; i++) b = step(b, w0, w, 0, T / n); const q = turned(start, w * T), d = Math.abs(Math.sin(plane(b, w0) - plane(q, w0))); expect(Math.abs(Math.sin(w * T))).toBeGreaterThan(0.1); expect(d).toBeLessThan(0.02);
+  });
+});

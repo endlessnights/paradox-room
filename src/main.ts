@@ -4,6 +4,7 @@ import { h } from './ui/dom';
 import { L, setLang, t } from './core/i18n';
 import { settings } from './settings/settings';
 import { mountTestApi } from './debug/testApi';
+import { inviteRoom } from './group/net';
 
 setLang((new URLSearchParams(location.search).get('lang') as any) ?? settings.get('lang'));
 const bar = h('i'), note = h('p', { 'aria-live': 'polite' }), slot = h('div', { style: 'min-height:56px' });
@@ -15,7 +16,11 @@ document.addEventListener('paradox-lost', () => { loader.classList.remove('gone'
 const app = new App();
 mountTestApi(app);
 app.init(document.getElementById('view') as HTMLCanvasElement, (k, s) => { bar.style.width = `${k * 100}%`; note.textContent = s; }).then(() => {
-  const enter = () => { app.start(); loader.classList.add('gone'); setTimeout(() => loader.remove(), 1200); };
-  if (new URLSearchParams(location.search).has('auto') || app.solo) { loader.remove(); return; }
+  const enter = () => { app.start(); loader.classList.add('gone'); setTimeout(() => loader.remove(), 1200); if (!app.group?.active) app.visits?.start(); };
+  const room = inviteRoom();
+  const auto = new URLSearchParams(location.search).has('auto');
+  // an invitation: the room, the leader, a name, then straight into the session
+  if (room && app.groupUI && !auto) { void app.groupUI.invite(room, enter).then((card) => slot.replaceChildren(card)); return; }
+  if (auto || app.solo) { loader.remove(); if (room) app.group?.resume(room); return; }
   const b = h('button', { id: 'enter', onclick: enter }, t(L('Войти', 'Enter'))); slot.replaceChildren(b); b.focus();
 }, fail);

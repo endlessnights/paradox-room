@@ -8,8 +8,18 @@ import type { V3 } from '../geometry/primitives';
 import type { MaterialLibrary, MatName } from '../materials/library';
 import type { LabelAtlas } from '../geometry/labels';
 import { HALLS, PLAN } from './plan';
+import { bound, inZones, reachOf } from '../rendering/fastpath';
 
 export interface Opening { at: number; w: number; h: number; sill?: number; arch?: boolean; glass?: boolean; bars?: [number, number]; frame?: MatName | null }
+/** Halls from which a part of the building can be seen. Roof, facade and terrace also show from outside and through windows: no entry. */
+const REGION_SEEN: Record<string, string[]> = (() => {
+  const m: Record<string, string[]> = { centre: ['atrium', 'cosmos'], columns: ['atrium', 'cosmos'], bridges: ['atrium'], stairE: ['atrium'], stairW: ['atrium'], dome: ['atrium', 'cosmos'] };
+  for (const [s, n, mid, so, g, gn] of [['w', 'quantum', 'topology', 'optics', 'mathart', 'fourd'], ['e', 'waves', 'chaos', 'illusions', 'fractals', 'noneuclid']]) {
+    m[`${s}n0`] = [n, mid, 'cosmos', 'atrium']; m[`${s}m0`] = [mid, n, so, 'atrium']; m[`${s}s0`] = [so, mid, 'atrium'];
+    m[`${s}n1`] = [gn, g, 'cosmos', 'atrium']; m[`${s}m1`] = [g, gn, 'atrium']; m[`${s}s1`] = [g, gn, 'atrium'];
+  }
+  return m;
+})();
 export interface LampSpec { pos: V3; target: V3; color: number; intensity: number; angle: number; penumbra: number; distance: number; group: 'lampsWarm' | 'lampsCool' }
 
 const { halfX: X, halfZ: Z, innerX: I, crossZ: C, groundCeil: G, galleryY: U, galleryCeil: V, centreCeil: H, wall: W } = PLAN;
@@ -39,6 +49,8 @@ export class Architecture {
       this.colliders.push(...k.colliders);
     }
     this.group.updateMatrixWorld(true);
+    // a wall belongs to the halls on both of its sides
+    for (const g of this.group.children) { const s = new THREE.Box3().setFromObject(g).getBoundingSphere(new THREE.Sphere()); bound(g, reachOf(g, s.center, 0)); inZones(g, REGION_SEEN[g.name] ?? null); }
     this.group.traverse((o) => { o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; });
   }
 

@@ -70,6 +70,8 @@ export type Tier = 'active' | 'near' | 'far' | 'sleep';
 export interface FrameInfo {
   /** Scheduler tier of this exhibit. */
   tier: Tier;
+  /** Activity level: 0 in use, 1 nearby, 2 distant, 3 standing still, 4 out of sight. */
+  level?: number;
   /** Distance from the visitor in metres. */
   distance: number;
   /** Real (unscaled) seconds since the previous update of this exhibit. */

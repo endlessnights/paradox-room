@@ -8,6 +8,9 @@ interface Slot { light: THREE.SpotLight; owner: Entry | null; level: number; pow
 
 export class KeySpots {
   private slots: Slot[];
+  /** The lamps of the second and third exhibit renew their shadows once in so many frames. */
+  every = 4;
+  on = true;
   private day = 1; private frame = 0;
   constructor(lights: THREE.SpotLight[]) { this.slots = lights.map((light) => ({ light, owner: null, level: 0, power: 1 })); }
   apply(d: DayState): void { this.day = 0.35 + 0.65 * d.lampW; }
@@ -25,7 +28,7 @@ export class KeySpots {
         // The lamp is as bright on the object whatever its height, and eases off when the eye has adapted to the dark.
         sl.light.intensity = sl.level * this.day * 26 * sl.power * Math.min(1.5, Math.max(0.45, GLOW.value / 0.5)) * (sl.owner.exp.def.spot ?? 1);
         // the lamp of the nearest exhibit follows every movement, the others take turns
-        sl.light.shadow.needsUpdate = sl.level > 0.01 && (sl.owner === want[0] || (this.frame + i) % 4 === 0 || sl.level < 0.2);
+        sl.light.shadow.needsUpdate = this.on && sl.level > 0.01 && (sl.owner === want[0] || (this.frame + i) % this.every === 0 || sl.level < 0.2);
       }
     }
   }

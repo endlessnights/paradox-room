@@ -56,7 +56,7 @@ const woodFigure = (p: N, seed: N, rings = 5): N => {
 
 export interface TextureLibrary { walnut: TexSet; floor: TexSet; marble: TexSet; concrete: TexSet; plaster: TexSet; metal: TexSet; leather: TexSet; terrazzo: TexSet }
 
-export function bakeTextures(renderer: THREE.WebGPURenderer, hi = 1024): TextureLibrary {
+export function bakeTextures(renderer: THREE.WebGPURenderer, hi = 1024, anisotropy = 8): TextureLibrary {
   // 1.0 m tile of walnut boards
   const walnut = bake(renderer, hi, 2.4, (p) => {
     const fig = woodFigure(p, float(0.0), 17);

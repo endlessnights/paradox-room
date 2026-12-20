@@ -44,7 +44,9 @@ export interface ConsoleTarget {
 
 interface Control { kind: 'knob' | 'button' | 'toggle'; key: string; def: ParamDef; x: number; y: number; small?: boolean; anchor: THREE.Object3D; press: number; pressT: number; hover: boolean; color: THREE.Color }
 export interface Console { target: ConsoleTarget; size: Size; root: THREE.Object3D; face: THREE.Object3D; controls: Control[]; tab: number; page: number; dirty: boolean; slot: Slot | null; off: (() => void)[]; visible: boolean }
-interface Slot { mesh: THREE.Mesh; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; owner: Console | null }
+interface Slot { mesh: THREE.Mesh; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; owner: Console | null; fine: boolean; scale: number }
+/** Metres: up to FINE the printing is sharp enough to read, up to FAR it is still drawn, on small textures. */
+const FINE = 11, FAR = 24;
 
 const SPEED: NumberParam = { type: 'number', label: L('Темп', 'Pace'), min: 0.1, max: 4, default: 1, log: true, unit: '×', digits: 2 };
 const SWEEP = (270 * Math.PI) / 180;
@@ -63,7 +65,7 @@ export class ConsoleSystem {
   onRead: (target: ConsoleTarget) => void = () => {};
   onFeedback: (kind: 'click' | 'tick' | 'switch', at: THREE.Vector3) => void = () => {};
 
-  constructor(private lib: MaterialLibrary, private interaction: Interaction, slots = 7, ppm = 1350) {
+  constructor(private lib: MaterialLibrary, private interaction: Interaction, slots = 7, ppm = 1350, distant = 14) {
     this.group.name = 'consoles';
     this.ppm = ppm;
     const inst = (g: THREE.Group, n: number, colored = false): THREE.InstancedMesh[] => g.children.map((c) => {
@@ -91,15 +93,15 @@ export class ConsoleSystem {
       toggleLever: inst(K((k) => { k.lathe('chrome', [[0.0026, 0], [0.0036, 0.016], [0.0052, 0.026], [0.0048, 0.031], [0, 0.0335]], [0, 0, 0], { seg: 14, crease: 70 }); }), N),
     };
     const geo = new THREE.PlaneGeometry(1, 1);
-    for (let i = 0; i < slots; i++) {
-      const canvas = document.createElement('canvas'); canvas.width = Math.round(WIDTH.L * ppm); canvas.height = Math.round(DEPTH * ppm);
+    for (let i = 0; i < slots + distant; i++) {
+      const fine = i < slots, scale = fine ? 1 : 0.3, canvas = document.createElement('canvas'); canvas.width = Math.round(WIDTH.L * ppm * scale); canvas.height = Math.round(DEPTH * ppm * scale);
       const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
       const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, metalness: 0 });
       const s = TSL.texture(tex); mat.colorNode = s.rgb.mul(0.24).mul(GLOW.pow(0.7)); mat.emissiveNode = s.rgb.mul(s.rgb).mul(0.36).mul(GLOW); // partly self-lit: readable in the dark, calm under a spotlight
       mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -1;
       const mesh = new THREE.Mesh(geo.clone(), mat); mesh.visible = false; mesh.receiveShadow = true; mesh.name = `console-face-${i}`;
       this.group.add(mesh);
-      this.slots.push({ mesh, canvas, ctx: canvas.getContext('2d')!, tex, owner: null });
+      this.slots.push({ mesh, canvas, ctx: canvas.getContext('2d')!, tex, owner: null, fine, scale });
     }
     i18nEvents.on('change', () => { for (const c of this.consoles) c.dirty = true; });
   }
@@ -212,7 +214,7 @@ export class ConsoleSystem {
 
   /** Per frame: refresh instance lists around the visitor and repaint dirty faces (at most one per frame). */
   update(eye: THREE.Vector3, dt: number): void {
-    const near: { c: Console; d: number }[] = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    const near: { c: Console; d: number }[] = [], n = new THREE.Vector3(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
     const count: Record<Size, number> = { S: 0, M: 0, L: 0 };
     for (const c of this.consoles) {
       if (!c.visible) continue;
@@ -222,24 +224,28 @@ export class ConsoleSystem {
       c.root.updateWorldMatrix(false, false);
       for (const b of this.bodies[c.size]) b.setMatrixAt(count[c.size], c.root.matrixWorld);
       count[c.size]++;
-      if (d < 11) near.push({ c, d });
+      if (d < FAR && n.set(0, 1, 0).transformDirection(c.face.matrixWorld).dot(p.sub(eye)) < 0) near.push({ c, d }); // the back of a lectern has nothing to show
     }
     for (const s of ['S', 'M', 'L'] as Size[]) for (const b of this.bodies[s]) { b.count = count[s]; b.instanceMatrix.needsUpdate = true; }
     near.sort((a, b) => a.d - b.d);
     // faces
-    const want = near.slice(0, this.slots.length).map((n) => n.c);
-    for (const s of this.slots) if (s.owner && !want.includes(s.owner)) { s.owner.slot = null; s.owner = null; s.mesh.visible = false; }
-    let budget = 1;
+    const want = near.map((x) => x.c), sharp = new Set(near.filter((x) => x.d < FINE).slice(0, this.slots.filter((x) => x.fine).length).map((x) => x.c));
+    const free = (s: Slot) => { if (s.owner) s.owner.slot = null; s.owner = null; s.mesh.visible = false; };
+    for (const s of this.slots) if (s.owner && !want.includes(s.owner)) free(s);
+    let budget = 1, small = 2; // faces painted in this frame: one large, two small
     for (const c of want) {
-      if (!c.slot) {
-        if (budget <= 0) continue;
-        const s = this.slots.find((x) => !x.owner); if (!s) continue;
-        s.owner = c; c.slot = s; c.dirty = true;
-        const w = WIDTH[c.size];
-        const uv = s.mesh.geometry.attributes.uv as THREE.BufferAttribute, u1 = w / WIDTH.L;
-        uv.setXY(0, 0, 1); uv.setXY(1, u1, 1); uv.setXY(2, 0, 0); uv.setXY(3, u1, 0); uv.needsUpdate = true;
+      const fine = sharp.has(c), left = () => (fine ? budget : small);
+      if ((!c.slot || (fine && !c.slot.fine)) && left() > 0) {
+        // a large texture whose lectern is now far away is handed over; until then it stays with its owner
+        const s = this.slots.find((x) => x.fine === fine && !x.owner) ?? (fine ? this.slots.find((x) => x.fine && !sharp.has(x.owner!)) : undefined);
+        if (s) {
+          free(s); if (c.slot) free(c.slot); s.owner = c; c.slot = s; c.dirty = true;
+          const uv = s.mesh.geometry.attributes.uv as THREE.BufferAttribute, u1 = WIDTH[c.size] / WIDTH.L;
+          uv.setXY(0, 0, 1); uv.setXY(1, u1, 1); uv.setXY(2, 0, 0); uv.setXY(3, u1, 0); uv.needsUpdate = true;
+        }
       }
-      if (c.dirty && budget > 0) { this.paint(c); c.dirty = false; budget--; }
+      if (!c.slot) continue;
+      if (c.dirty && (c.slot.fine ? budget : small) > 0) { this.paint(c); c.dirty = false; if (c.slot.fine) budget--; else small--; }
       const s = c.slot!;
       s.mesh.visible = true; s.mesh.matrixAutoUpdate = false;
       s.mesh.matrix.copy(c.face.matrixWorld).multiply(m.compose(p.set(0, 0.0015, 0), q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), new THREE.Vector3(WIDTH[c.size], DEPTH, 1)));
@@ -276,7 +282,7 @@ export class ConsoleSystem {
   // ------------------------------------------------------------- printing
   private paint(c: Console): void {
     const s = c.slot!, g = s.ctx, k = this.ppm, w = WIDTH[c.size] * k, h = DEPTH * k, def = c.target.def;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.textBaseline = 'alphabetic';
+    g.setTransform(s.scale, 0, 0, s.scale, 0, 0); g.textBaseline = 'alphabetic';
     // instrument panel: near-black crackle enamel with a fine engraved frame
     g.fillStyle = '#14161a'; g.fillRect(0, 0, w, h);
     g.strokeStyle = '#6d5a34'; g.lineWidth = 2; g.strokeRect(PLAQUE * k + 8, 8, w - PLAQUE * k - 16, h - 16);

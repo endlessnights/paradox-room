@@ -100,7 +100,7 @@ export class Player {
     this.velocity.lerp(wish, 1 - Math.exp(-(this.fly ? 5 : 11) * dt));
     const move = this.velocity.clone().multiplyScalar(dt);
     if (!this.fly) { this.vUp = this.grounded ? -0.6 : Math.max(-22, this.vUp - 12 * dt); move.addScaledVector(this.up, this.vUp * dt); } else this.vUp = 0;
-    if (this.noclip && this.fly) this.position.add(move);
+    if (this.noclip && this.fly) { this.position.add(move); this.grounded = false; } // no floor underfoot: no steps, no bobbing
     else {
       this.ctrl.setUp(this.up);
       this.ctrl.computeColliderMovement(this.collider, move, undefined, collisionGroups(GROUP.PLAYER, GROUP.WORLD));

@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { TSL, type N } from '../rendering/tsl';
 import { bakeTextures, type TexSet, type TextureLibrary } from './bake';
 import { GLOW } from '../rendering/adapt';
+import { shared, steady } from '../rendering/fastpath';
 import { settings } from '../settings/settings';
 
 const { texture, uv, vec2, vec3, float, mix, normalMap, normalView, TBNViewMatrix, positionWorld, positionLocal, uniform, color, Fn, fract, smoothstep, abs, sin, faceDirection } = TSL;
@@ -24,10 +25,10 @@ export class MaterialLibrary {
   private cache = new Map<string, THREE.Material>();
   readonly tex: TextureLibrary;
   /** 0 = lamps off, 1 = full; drives the glow of lamp glass. */
-  readonly lampWarm = uniform(1);
-  readonly lampCool = uniform(1);
+  readonly lampWarm = shared(uniform(1));
+  readonly lampCool = shared(uniform(1));
   constructor(renderer: THREE.WebGPURenderer) {
-    this.tex = bakeTextures(renderer, settings.profile.level <= 1 ? 512 : 1024);
+    this.tex = bakeTextures(renderer, settings.profile.texSize, settings.profile.anisotropy);
   }
 
   get(name: MatName | string): THREE.Material {
@@ -37,7 +38,7 @@ export class MaterialLibrary {
       // Thick walls cast from both faces, otherwise the sun creeps in along the corners.
       if (/^(plaster|concrete|marble)/.test(name)) m.shadowSide = THREE.DoubleSide;
       m.name = name;
-      this.cache.set(name, m);
+      this.cache.set(name, steady(m));
     }
     return m;
   }
@@ -50,7 +51,7 @@ export class MaterialLibrary {
       m = new THREE.MeshStandardNodeMaterial({ color: hex, roughness: rough, metalness: metal });
       if (emissive > 0) m.emissiveNode = color(hex).mul(emissive);
       m.name = key;
-      this.cache.set(key, m);
+      this.cache.set(key, steady(m));
     }
     return m;
   }
@@ -63,7 +64,7 @@ export class MaterialLibrary {
       m = new THREE.MeshBasicNodeMaterial();
       m.colorNode = color(hex).mul(intensity).mul(GLOW);
       m.name = key;
-      this.cache.set(key, m);
+      this.cache.set(key, steady(m));
     }
     return m;
   }

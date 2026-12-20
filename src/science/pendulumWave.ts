@@ -8,3 +8,11 @@ export function swing(s: Float64Array, o: number, w2: number, b: number, h: numb
 }
 /** How well the row agrees: 1 = all in step. `m` groups: 2 = two opposite camps and so on. */
 export function order(phase: ArrayLike<number>, m = 1): number { let c = 0, s = 0; for (let i = 0; i < phase.length; i++) { c += Math.cos(m * phase[i]); s += Math.sin(m * phase[i]); } return Math.hypot(c, s) / phase.length; }
+/**
+ * Seconds until the whole row is together again after a common release at angle `a`. The strings are cut for small swings; at a larger
+ * swing every exact period grows by the same factor, so the row still meets, only later: number 0 makes `first` exact swings.
+ */
+export const cycleFor = (first: number, cycle: number, a: number, g = 9.81): number => first * period(waveLength(0, first, cycle), a, g);
+/** Same motion under another gravity: angles stay, angular speeds scale with √g, so the row keeps its place in the cycle. State: pairs of angle and angular speed. */
+export function regravitate(s: Float64Array, from: number, to: number): void { const k = Math.sqrt(to / from); for (let i = 1; i < s.length; i += 2) s[i] *= k; }
+
