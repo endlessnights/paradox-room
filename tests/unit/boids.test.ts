@@ -1,0 +1,12 @@
+import { describe, expect, it } from 'vitest';
+import { Flock, type FlockRules } from '../../src/science/boids';
+
+const rules = (o: Partial<FlockRules> = {}): FlockRules => ({ separation: 1, alignment: 1, cohesion: 1, view: 0.28, speed: 0.5, fear: 1, finger: 0, ...o });
+const rnd = () => { let s = 12345; return () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); };
+const local = (f: Flock, view: number) => { let s = 0, n = 0; for (let i = 0; i < f.count; i += 5) { let x = 0, y = 0, z = 0, m = 0; for (let j = 0; j < f.count; j++) { const d = Math.hypot(f.pos[i * 3] - f.pos[j * 3], f.pos[i * 3 + 1] - f.pos[j * 3 + 1], f.pos[i * 3 + 2] - f.pos[j * 3 + 2]); if (d > view) continue; const v = Math.hypot(f.vel[j * 3], f.vel[j * 3 + 1], f.vel[j * 3 + 2]); x += f.vel[j * 3] / v; y += f.vel[j * 3 + 1] / v; z += f.vel[j * 3 + 2] / v; m++; } if (m > 4) { s += Math.hypot(x, y, z) / m; n++; } } return s / Math.max(1, n); };
+describe('flock', () => {
+  it('stays in the glass and keeps its speed limits', () => { const f = new Flock(400, 1, 2, rnd()); f.hunting = true; for (let i = 0; i < 600; i++) f.step(1 / 60, rules({ finger: i % 200 < 100 ? 1 : -1 })); for (let i = 0; i < 400; i++) { expect(Math.hypot(f.pos[i * 3], f.pos[i * 3 + 2])).toBeLessThanOrEqual(1.0001); const v = Math.hypot(f.vel[i * 3], f.vel[i * 3 + 1], f.vel[i * 3 + 2]); expect(v).toBeLessThanOrEqual(0.5001); expect(v).toBeGreaterThan(0.2); } });
+  it('alignment makes neighbours swim the same way, without it they do not', () => { const a = new Flock(400, 1, 2, rnd()), b = new Flock(400, 1, 2, rnd()); for (let i = 0; i < 900; i++) { a.step(1 / 60, rules()); b.step(1 / 60, rules({ alignment: 0 })); } expect(local(a, 0.28)).toBeGreaterThan(0.85); expect(local(b, 0.28)).toBeLessThan(local(a, 0.28) - 0.1); });
+  it('cohesion gathers them', () => { const near = (c: number) => { const f = new Flock(300, 1, 2, rnd()); for (let i = 0; i < 900; i++) f.step(1 / 60, rules({ cohesion: c })); let s = 0; for (let i = 0; i < 300; i++) s += f.neighbours(i, 0.28); return s / 300; }; expect(near(2)).toBeGreaterThan(near(0) * 1.3); });
+  it('the predator is avoided', () => { const f = new Flock(300, 1, 2, rnd()); f.hunting = true; for (let i = 0; i < 600; i++) f.step(1 / 60, rules({ fear: 2 })); let min = 9; for (let i = 0; i < 300; i++) min = Math.min(min, Math.hypot(f.pos[i * 3] - f.hunter[0], f.pos[i * 3 + 1] - f.hunter[1], f.pos[i * 3 + 2] - f.hunter[2])); expect(min).toBeGreaterThan(0.05); });
+});
