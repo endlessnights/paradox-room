@@ -15,6 +15,6 @@ export function mountTestApi(app: App): void {
     set: (id: string, k: string, v: any) => app.entry(id)!.exp.params.set(k, v), trigger: (id: string, k: string) => app.entry(id)!.exp.params.trigger(k),
     get: (id: string, k: string) => app.entry(id)!.exp.params.get(k),
     test: (id: string) => app.selfTest(id),
-    stats: () => ({ ...app.frameStats, sims: app.scheduler.lastMs, active: app.scheduler.activeCount, lum: app.lum, exposure: app.pipe.exposure.value, hall: app.hall?.id, backend: app.backend }),
+    stats: () => ({ ...app.frameStats, sims: app.scheduler.lastMs, active: app.scheduler.activeCount, lum: app.lum, exposure: app.pipe.exposure.value, fast: { ...app.fast.stats, passes: Object.fromEntries([...app.fast.passes].filter(([, p]) => p.runs).map(([k, p]) => [k, [+p.ms.toFixed(2), p.runs, p.draws, p.fast]])) }, hall: app.hall?.id, backend: app.backend }),
   };
 }

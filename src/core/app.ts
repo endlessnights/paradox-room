@@ -9,6 +9,7 @@ import { GiVolume, RoomEnvironment, installRoomEnvironment } from '../rendering/
 import { ProbeSet } from '../rendering/probes';
 import { LightRig } from '../rendering/lights';
 import { KeySpots } from '../rendering/keySpots';
+import { FastPath, own } from '../rendering/fastpath';
 import { GLOW } from '../rendering/adapt';
 import { Pipeline } from '../rendering/pipeline';
 import { PortalSystem, type Portal } from '../rendering/portals';
@@ -59,6 +60,8 @@ export class App {
   readonly detail = new DetailCuller();
   /** Every installation of the museum, also those left out by `solo=`. */
   readonly catalogue: ExperimentDef[] = [];
+  /** Draw submission: what did not change is drawn with the buffers it already has. */
+  fast!: FastPath;
   private dust: Dust | null = null; private dustTime = 0;
   readonly governor = new Governor();
   readonly entries: AppEntry[] = [];
@@ -94,16 +97,16 @@ export class App {
     const P = settings.profile;
     progress(0.04, t(L('Настраиваю видеокарту', 'Waking the graphics card')));
     const [{ renderer, backend }] = await Promise.all([createRenderer(canvas, (q.get('backend') as any) ?? settings.get('backend')), this.fonts()]);
-    this.renderer = renderer; this.backend = backend;
+    this.renderer = renderer; this.backend = backend; this.fast = new FastPath(renderer, this.scene); this.fast.name(this.camera, 'main');
     (renderer as any).onDeviceLost = (info: any) => this.onLost(info);
     this.scene.name = 'museum'; this.camera.layers.enable(1); this.camera.layers.enable(UNREFLECTED);
     progress(0.1, t(L('Полирую мрамор и орех', 'Polishing marble and walnut'))); await tick();
-    this.lib = new MaterialLibrary(renderer); this.atlas = new LabelAtlas();
+    this.lib = new MaterialLibrary(renderer); this.atlas = new LabelAtlas(); this.atlas.onUpload = () => this.fast.bump();
     this.gi = new GiVolume(); await this.gi.load('./gi.bin');
     this.env = new RoomEnvironment(this.gi, new THREE.CubeRenderTarget(16, { type: THREE.HalfFloatType }).texture); installRoomEnvironment(this.env);
     progress(0.2, t(L('Возвожу стены и купол', 'Raising the walls and the dome'))); await tick();
     this.physics = await Physics.create();
-    this.arch = new Architecture(this.lib, this.atlas); this.scene.add(this.arch.group);
+    this.arch = new Architecture(this.lib, this.atlas); this.scene.add(this.arch.group); own(this.arch.group, { drawStamp: 0 });
     this.physics.addStatic(this.arch.colliders);
     this.floor = new AtriumFloor(this.lib); this.scene.add(this.floor.mesh);
     this.land = new Landscape(); this.scene.add(this.land.group);
@@ -121,7 +124,7 @@ export class App {
     this.scene.add(this.consoles.group);
     this.portals = new PortalSystem(renderer, this.scene);
     this.scheduler = new Scheduler(this.physics);
-    this.probes = new ProbeSet(renderer, this.scene, this.env, this.gi);
+    this.probes = new ProbeSet(renderer, this.scene, this.env, this.gi); this.probes.onChange = () => this.fast.bump();
     this.pipe = new Pipeline(renderer, this.scene, this.camera, this.rig.sun, backend === 'webgpu');
     this.hud = new Hud(); this.menu = new Menu(this, this.hud.root); this.photo = new PhotoMode(this); this.dev = new DevPanel(this); this.reader = new Reader(this.hud.root);
     if (backend === 'webgpu') { this.tracer = new PathTracer(this); this.dust = new Dust(this.scene, this.rig.sun); this.dust.apply(this.day); }
@@ -135,7 +138,7 @@ export class App {
       exp.root.position.set(...p.at); exp.root.rotation.y = p.rot;
       this.entries.push({ def: exp.def, exp, at: p.at, rot: p.rot, state: 'wait' });
     }
-    this.furniture = new Furnishing(this.lib, this.atlas, this.entries); this.physics.addStatic(this.furniture.colliders); this.scene.add(this.furniture.group); this.floor.skip = () => this.unreflected();
+    this.furniture = new Furnishing(this.lib, this.atlas, this.entries); this.physics.addStatic(this.furniture.colliders); this.scene.add(this.furniture.group); own(this.furniture.group, { drawStamp: 0 }); this.floor.skip = () => this.unreflected();
     this.save = q.has('fresh') || this.solo ? { v: 1, exps: {} } : loadState();
     this.spawn();
     this.consoles.onFeedback = (k, at) => this.audio.ui(k, at);
@@ -155,6 +158,7 @@ export class App {
     progress(0.95, t(L('Протираю стёкла', 'Wiping the glass'))); await tick();
     this.scene.updateMatrixWorld(true); this.scene.matrixWorldAutoUpdate = false;
     this.probes.captureAll();
+    this.fast.async = true; this.fast.buildBudget = 4;
     this.renderer.setAnimationLoop((now) => this.frame(now));
     progress(1, '');
     void this.stream();
@@ -246,7 +250,7 @@ export class App {
     const d = (this.day = dayState(settings.get('timeOfDay'), settings.get('lamps')));
     this.land.apply(d); this.rig.apply(d); this.gi.mix(giWeights(d), giFill(d)); this.lib.lampWarm.value = d.lampW; this.lib.lampCool.value = d.lampC; this.keys.apply(d); this.dust?.apply(d);
     if (this.pipe) this.pipe.godrayStrength.value = 0.05 * d.sunI;
-    this.probes?.invalidate();
+    this.probes?.invalidate(); this.fast.bump();
   }
   private onSetting(k: string): void {
     if (k === 'timeOfDay' || k === 'lamps') this.dayDirty = Math.max(this.dayDirty, 1);
@@ -264,7 +268,7 @@ export class App {
     return p;
   }
   applyQuality(full = false): void {
-    const p = this.effective;
+    const p = this.effective; this.fast.bump();
     this.pipe.build(p); this.resize(); this.portals.setQuality(p); this.dust?.setAmount(p.dust / 1.5); this.detail.bias = (p.level <= 1 ? 1.8 : 1) + 0.45 * this.governor.stage; this.ctx && (this.ctx.quality = p);
     if (full) {
       this.rig.setKeyCount(this.backend === 'webgpu' ? p.shadowSpots : 0); this.keys = new KeySpots(this.rig.keySpots); this.keys.apply(this.day);
@@ -274,6 +278,7 @@ export class App {
   }
   switchBackend(): void { settings.set('backend', this.backend === 'webgpu' ? 'webgl2' : 'webgpu'); this.persist(); location.reload(); }
   resize(): void {
+    this.fast.bump();
     this.renderer.setPixelRatio(Math.min(2, devicePixelRatio) * this.effective.pixelRatio); this.renderer.setSize(innerWidth, innerHeight);
     this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix();
     if (this.tracer?.active) this.tracer.resize();
@@ -355,7 +360,7 @@ export class App {
     const raw = this.last ? now - this.last : 16; this.last = now;
     const dt = Math.min(0.1, raw / 1000), t0 = performance.now(), K = this.keysDown, P = this.player;
     this.time += dt; this.frameNo++;
-    this.pipe.release();
+    this.pipe.release(); this.fast.begin();
     const on = (a: string, b: string) => (K.has(a) || K.has(b) ? 1 : 0);
     P.input.z = on('KeyW', 'ArrowUp') - on('KeyS', 'ArrowDown'); P.input.x = on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft'); P.input.y = on('Space', 'Space') - on('KeyC', 'KeyC'); P.input.run = !!on('ShiftLeft', 'ShiftRight');
     if (!this.menu.open) P.update(dt);

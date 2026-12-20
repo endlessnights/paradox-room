@@ -52,9 +52,11 @@ export class ProbeSet {
     this.bind();
   }
   private bind(): void {
-    this.env.setPair(this.previous.rt.texture, this.current.rt.texture);
+    if (this.env.setPair(this.previous.rt.texture, this.current.rt.texture)) this.onChange();
     this.env.lumA.value = this.previous.lum; this.env.lumB.value = this.current.lum;
     this.env.blend.value = this.fade;
   }
+  /** Called when other cubes have to be bound. */
+  onChange: () => void = () => {};
   get initialTexture(): THREE.Texture { return this.probes[0].rt.texture; }
 }

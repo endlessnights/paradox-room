@@ -1,5 +1,6 @@
 /** Base class and lifecycle shared by every exhibit. */
 import * as THREE from 'three/webgpu';
+import { own } from '../rendering/fastpath';
 import { ModelKit } from '../geometry/kit';
 import { ParamStore } from '../core/params';
 import type { ExperimentDef, FrameInfo, L10n, ParamValue } from '../core/types';
@@ -47,6 +48,8 @@ export abstract class Experiment implements ConsoleTarget {
   /** Simulated seconds since the last reset. */
   time = 0;
   ready = false;
+  /** Grows with every change of the picture; the renderer redraws untouched exhibits from ready-made buffers. */
+  drawStamp = 0;
   /** World-space boxes of rooms that belong to the exhibit but lie elsewhere and are reached through portals. */
   readonly annex: THREE.Box3[] = [];
   /** Set when the exhibit offers a camera inside the installation. */
@@ -60,7 +63,7 @@ export abstract class Experiment implements ConsoleTarget {
 
   constructor(readonly def: ExperimentDef) {
     this.params = new ParamStore(def.params);
-    this.root.name = `exp:${def.id}`;
+    this.root.name = `exp:${def.id}`; own(this.root, this);
   }
   get id(): string { return this.def.id; }
 
@@ -149,8 +152,8 @@ export abstract class Experiment implements ConsoleTarget {
     }
     if (this.console) { const c = this.def.console || { x: this.def.size.w / 2 + 0.2, z: this.def.size.d / 2 + 0.35, rot: 0 }; if (!(c as any).y) this.contact(c.x, c.z, 0.5, 0.42, true, c.rot ?? 0); }
     if (this.floorPrints.length) this.root.add(contactShadows(this.floorPrints));
-    this.defer(this.params.events.on('change', (e) => this.onParam(e.key, e.value)));
-    this.defer(this.params.events.on('action', (k) => this.onAction(k)));
+    this.defer(this.params.events.on('change', (e) => { this.drawStamp++; this.onParam(e.key, e.value); }));
+    this.defer(this.params.events.on('action', (k) => { this.drawStamp++; this.onAction(k); }));
     this.root.traverse((o) => { if (!(o as THREE.Light).isLight || o.layers.mask === 1) o.layers.set(1); });
     if (this.def.sound) this.voice = ctx.audio.machine(this.def.sound, this.root);
     this.ready = true;
@@ -158,17 +161,18 @@ export abstract class Experiment implements ConsoleTarget {
   /** Called by the scheduler. */
   update(dt: number, info: FrameInfo): void {
     if (!this.ready) return;
+    this.drawStamp++;
     if (this.stepPending > 0) { this.stepPending--; const h = (1 / 60) * this.speed; this.time += h; this.tick(h, info); }
     else if (!this.paused) { const h = Math.min(0.1, dt * this.speed); this.time += h; this.tick(h, info); }
     this.frame(info.realDt, info);
   }
   step(): void { this.paused = true; this.stepPending++; this.ctx?.consoles.markDirty(this); }
   reset(): void {
-    this.params.resetAll(); this.paused = false; this.speed = 1; this.time = 0;
+    this.drawStamp++; this.params.resetAll(); this.paused = false; this.speed = 1; this.time = 0;
     for (const p of this.props) this.ctx.physics.resetProp(p);
     this.onReset(); this.ctx?.consoles.markDirty(this);
   }
-  setQuality(q: QualityProfile): void { if (this.ready) this.onQuality(q); }
+  setQuality(q: QualityProfile): void { this.drawStamp++; if (this.ready) this.onQuality(q); }
   serialize(): SavedExperiment | null {
     const out: SavedExperiment = {}, p = this.params.toJSON(), s = this.getState();
     if (Object.keys(p).length) out.p = p;
@@ -179,7 +183,7 @@ export abstract class Experiment implements ConsoleTarget {
   }
   deserialize(d: SavedExperiment | undefined): void {
     if (!d || typeof d !== 'object') return;
-    this.params.fromJSON(d.p);
+    this.drawStamp++; this.params.fromJSON(d.p);
     this.paused = !!d.paused;
     if (typeof d.speed === 'number') this.speed = Math.min(4, Math.max(0.1, d.speed));
     if (d.s !== undefined) { try { this.setState(d.s); } catch (e) { console.warn(`State of ${this.id} ignored`, e); } }

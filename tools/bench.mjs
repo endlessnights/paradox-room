@@ -20,9 +20,9 @@ await p.evaluate(() => {
   window.__long = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long.push([e.startTime, e.duration]); }).observe({ entryTypes: ['longtask'] }); } catch {}
   // runs `seconds` of frames; pose(i) comes from a precomputed table of 50 poses a second
   window.__run = (table, seconds) => new Promise((done) => {
-    const out = { ms: [], cpu: [], calls: [], tris: [], sims: [], heap: [], at: [] }; let start = 0, last = 0;
+    const out = { ms: [], cpu: [], calls: [], tris: [], sims: [], heap: [], at: [], pass: {}, fp: { draws: 0, fast: 0, built: 0, deferred: 0, waiting: 0 }, n: 0 }; let start = 0, last = 0;
     const f = (t) => {
-      if (!start) { start = last = t; } else { out.ms.push(t - last); last = t; out.cpu.push(A.frameStats.cpu); out.calls.push(A.frameStats.calls); out.tris.push(A.frameStats.tris); out.sims.push(A.scheduler.lastMs); out.heap.push(performance.memory?.usedJSHeapSize ?? 0); out.at.push((t - start) / 1000); }
+      if (!start) { start = last = t; } else { out.ms.push(t - last); last = t; out.cpu.push(A.frameStats.cpu); out.calls.push(A.frameStats.calls); out.tris.push(A.frameStats.tris); out.sims.push(A.scheduler.lastMs); out.heap.push(performance.memory?.usedJSHeapSize ?? 0); out.at.push((t - start) / 1000); if (A.fast) { out.n++; for (const k in out.fp) out.fp[k] += A.fast.stats[k]; for (const p of A.fast.passes.values()) if (p.runs) { const z = (out.pass[p.name] ??= [0, 0, 0, 0]); z[0] += p.ms; z[1] += p.runs; z[2] += p.draws; z[3] += p.fast; } } }
       const e = (t - start) / 1000; if (e >= seconds) return done(out);
       const q = table[Math.min(table.length - 1, Math.floor(e * 50))]; P.cam(...q);
       requestAnimationFrame(f);
@@ -33,8 +33,10 @@ const avg = (a) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length), q = (a,
 const report = { label: opt.label ?? '', url, quality: opt.q ?? 'high', backend: opt.gl ? 'webgl2' : 'webgpu', size: `${w}x${h}`, gpu, load, parts: {} };
 const add = (name, r) => {
   const s = { ...frameStats(r.ms), cpu: +avg(r.cpu).toFixed(2), cpu99: +q(r.cpu, 0.99).toFixed(1), calls: Math.round(avg(r.calls)), maxCalls: Math.max(...r.calls), tris: +(avg(r.tris) / 1e6).toFixed(2), sims: +avg(r.sims).toFixed(2), alloc: +(r.heap.reduce((a, v, i) => a + (i && v > r.heap[i - 1] ? v - r.heap[i - 1] : 0), 0) / 1048576 / Math.max(0.1, r.at.at(-1))).toFixed(1) };
+  if (r.n) { s.passes = Object.fromEntries(Object.entries(r.pass).map(([k, z]) => [k, z.map((v) => +(v / r.n).toFixed(2))])); s.draws = Object.fromEntries(Object.entries(r.fp).map(([k, v]) => [k, +(v / r.n).toFixed(1)])); }
   report.parts[name] = s;
   console.log(`${name.padEnd(18)} fps ${s.fps.toFixed(1).padStart(6)}  med ${s.median.toFixed(1).padStart(5)}  p95 ${s.p95.toFixed(1).padStart(5)}  p99 ${s.p99.toFixed(1).padStart(6)}  1% ${s.low1.toFixed(1).padStart(5)}  max ${s.max.toFixed(0).padStart(4)}  >33/50/100 ${s.over33}/${s.over50}/${s.over100}  cpu ${s.cpu.toFixed(1)}/${s.cpu99}  calls ${s.calls}/${s.maxCalls}  tris ${s.tris}M  sims ${s.sims}  alloc ${s.alloc}MB/s`);
+  if (opt.passes && s.passes) console.log('   ' + Object.entries(s.passes).sort((a, b) => b[1][0] - a[1][0]).map(([k, z]) => `${k} ${z[0].toFixed(1)}ms x${z[1]} ${z[2].toFixed(0)}/${z[3].toFixed(0)}`).join(' | ') + ` || draws ${s.draws.draws} fast ${s.draws.fast} built ${s.draws.built} deferred ${s.draws.deferred} waiting ${s.draws.waiting}`);
 };
 console.log(`${report.label} ${report.quality} ${report.backend} ${report.size} ${gpu} loaded in ${(load / 1000).toFixed(1)} s`);
 const table = (v) => Array.from({ length: Math.ceil((ROUTE_LENGTH / v) * 50) }, (_, i) => { const a = poseAt((i / 50) * v); return [...a.eye, ...a.to]; });

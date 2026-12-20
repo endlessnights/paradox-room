@@ -1,3 +1,4 @@
+import { steady } from '../rendering/fastpath';
 import * as THREE from 'three/webgpu';
 import { TSL } from '../rendering/tsl';
 import { i18nEvents, t } from '../core/i18n';
@@ -20,6 +21,8 @@ export class LabelAtlas {
   private y = 4;
   private rowH = 0;
   private pending = false;
+  /** Called when the atlas has new lettering for the graphics card. */
+  onUpload: () => void = () => {};
   readonly texture: THREE.CanvasTexture;
   readonly material: THREE.MeshStandardNodeMaterial;
 
@@ -39,7 +42,7 @@ export class LabelAtlas {
     m.metalnessNode = TSL.float(0);
     m.emissiveNode = s.rgb.mul(0.06);
     m.name = 'labels';
-    this.material = m;
+    this.material = steady(m);
     i18nEvents.on('change', () => this.redraw());
   }
 
@@ -86,7 +89,7 @@ export class LabelAtlas {
   private touch(): void {
     if (this.pending) return;
     this.pending = true;
-    setTimeout(() => { this.pending = false; this.texture.needsUpdate = true; }, 80);
+    setTimeout(() => { this.pending = false; this.texture.needsUpdate = true; this.onUpload(); }, 80);
   }
   get usage(): number { return (this.y + this.rowH) / LabelAtlas.SIZE; }
 }

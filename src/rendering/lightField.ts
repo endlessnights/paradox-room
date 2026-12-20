@@ -13,6 +13,7 @@ import * as THREE from 'three/webgpu';
 import { LightProbeGrid } from 'three/addons/lighting/LightProbeGrid.js';
 import { lightProbeGridIrradiance } from 'three/addons/tsl/lighting/LightProbeGridNode.js';
 import { TSL, type N } from './tsl';
+import { shared } from './fastpath';
 
 const { uniform, pmremTexture, positionWorld, normalView, normalWorld, positionViewDirection, cameraWorldMatrix, roughness, clearcoatRoughness, clearcoatNormalView, pow4, mix, float, vec3, luminance, If, Fn } = TSL;
 
@@ -102,10 +103,10 @@ export class GiVolume {
 
 /** Specular part: cross-faded PMREM pair. */
 export class RoomEnvironment {
-  readonly blend = uniform(0);
-  readonly lumA = uniform(1);
-  readonly lumB = uniform(1);
-  readonly intensity = uniform(1);
+  readonly blend = shared(uniform(0));
+  readonly lumA = shared(uniform(1));
+  readonly lumB = shared(uniform(1));
+  readonly intensity = shared(uniform(1));
   private readonly nodeA: N;
   private readonly nodeB: N;
   useGi = true;
@@ -113,9 +114,12 @@ export class RoomEnvironment {
     this.nodeA = pmremTexture(initial);
     this.nodeB = pmremTexture(initial);
   }
-  setPair(a: THREE.Texture, b: THREE.Texture): void {
+  /** Returns true when another texture has to be bound. */
+  setPair(a: THREE.Texture, b: THREE.Texture): boolean {
+    const change = this.nodeA.value !== a || this.nodeB.value !== b;
     if (this.nodeA.value !== a) this.nodeA.value = a;
     if (this.nodeB.value !== b) this.nodeB.value = b;
+    return change;
   }
   /** Reflected radiance along world direction `dir`. */
   radiance(dir: N, rough: N): N {
