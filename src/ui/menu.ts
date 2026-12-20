@@ -33,7 +33,7 @@ export class Menu {
       h('div', { class: 'sp' }), h('button', { onclick: () => { this.close(); this.app.lock(); } }, t(L('Вернуться в зал', 'Back to the hall'))));
     const main = h('main', {});
     this[page](main);
-    this.el = h('div', { id: 'menu', role: 'dialog' }, nav, main);
+    this.el = h('div', { id: 'menu', role: 'dialog', class: page === 'settings' ? 'half' : '' }, nav, main);
     this.root.append(this.el); main.scrollTop = top; this.app.onMenu(true);
   }
   private map(m: HTMLElement): void {
@@ -86,7 +86,7 @@ export class Menu {
       h('h3', {}, t(L('Звук', 'Sound'))), num(t(L('Общая громкость', 'Master volume')), 'volMaster', 0, 1, 0.01, pc), num(t(L('Музыка', 'Music')), 'volMusic', 0, 1, 0.01, pc), num(t(L('Звуки зала', 'Hall sounds')), 'volFx', 0, 1, 0.01, pc),
       h('h3', {}, t(L('Движение', 'Movement'))), num(t(L('Чувствительность мыши', 'Mouse sensitivity')), 'sensitivity', 0.2, 3, 0.05, (v) => v.toFixed(2)), yes(t(L('Инверсия по вертикали', 'Invert vertical look')), 'invertY'), yes(t(L('Покачивание при ходьбе', 'Head bob')), 'headBob'),
       h('h3', {}, t(L('Прочее', 'Other'))), row(t(L('Язык', 'Language')), seg<Lang>([{ v: 'ru', name: 'Русский' }, { v: 'en', name: 'English' }], S.get('lang'), (v) => { S.set('lang', v); this.show('settings'); })),
-      yes(t(L('Режим разработчика', 'Developer mode')), 'dev'), h('p', { class: 'note' }, t(L('Панель с частотой кадров, нагрузкой, самыми тяжёлыми экспонатами и встроенным замером скорости. Появится, когда вы закроете меню. Включается и клавишей F3. Чтобы нажимать её кнопки на ходу, освободите мышь клавишей Q.', 'A panel with the frame rate, the load, the heaviest exhibits and a built-in speed test. It appears when you close the menu. F3 does the same. To press its buttons while walking, free the mouse with Q.'))),
+      yes(t(L('Режим разработчика', 'Developer mode')), 'dev'), h('p', { class: 'note' }, t(L('Панель с частотой кадров, нагрузкой, самыми тяжёлыми экспонатами и встроенным замером скорости. Включается и клавишей F3. Чтобы нажимать её кнопки на ходу, освободите мышь клавишей Q.', 'A panel with the frame rate, the load, the heaviest exhibits and a built-in speed test. F3 does the same. To press its buttons while walking, free the mouse with Q.'))),
       row(t(L('Сбросить все экспонаты', 'Reset all exhibits')), h('button', { class: 'btn danger', onclick: () => { this.app.resetAll(); this.app.hud.toast(L('Все экспонаты в исходном состоянии', 'All exhibits are back to their initial state')); } }, t(L('Сбросить', 'Reset')))));
   }
   private preset!: HTMLElement;

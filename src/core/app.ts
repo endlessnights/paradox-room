@@ -458,9 +458,12 @@ export class App {
   }
   private roots = new Map<THREE.Object3D, AppEntry['exp']>();
   /** Shadows and reflections that stay for long are made again once the shaders they missed have arrived. */
+  private sunTry = 0;
   private amend(dt: number): void {
-    const m = this.fast.missed; if ((this.retake -= dt) > 0 || !m.size) return; this.retake = 0.7;
-    if (m.has('sun shadow')) this.rig.sunDirty = true; if (m.has('probe')) this.probes.retake(); m.clear();
+    const m = this.fast.missed; this.retake -= dt; this.sunTry -= dt; if (!m.size) return;
+    // until every wall is in the map of the sun, daylight falls through it: so this one is not kept waiting
+    if (m.has('sun shadow') && this.sunTry <= 0) { this.sunTry = 0.08; this.rig.sunDirty = true; m.delete('sun shadow'); }
+    if (this.retake > 0) return; this.retake = 0.7; if (m.has('probe')) this.probes.retake(); const sun = m.has('sun shadow'); m.clear(); if (sun) m.add('sun shadow');
   }
   /** World matrices once per frame and only where something can have moved; the renderer would walk the whole museum for every single pass. */
   private matrices(): void {

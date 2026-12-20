@@ -34,6 +34,8 @@ html, body { margin: 0; height: 100%; background: #07080a; overflow: hidden; col
 #nohud .hud { opacity: 0 !important; }
 /* menu */
 #menu { position: absolute; inset: 0; background: rgba(5, 7, 10, .5); backdrop-filter: blur(7px); display: grid; grid-template-columns: minmax(210px, 250px) minmax(0, 1fr); pointer-events: auto; }
+/* Settings take half of the screen: the other half shows at once what a change does. */
+@media (min-width: 1100px) { #menu.half { right: auto; width: max(50vw, 760px); background: rgba(5, 7, 10, .86); backdrop-filter: none; border-right: 1px solid var(--line); } #menu.half main { padding-inline: clamp(18px, 2vw, 36px); } #menu.half .row { grid-template-columns: minmax(130px, 190px) minmax(0, 1fr) 64px; } }
 #menu nav { background: var(--panel); border-right: 1px solid var(--line); padding: 34px 0 24px; display: flex; flex-direction: column; overflow: auto; }
 #menu nav h2 { font: 500 31px/1 var(--serif); margin: 0 28px 26px; }
 #menu nav button { background: none; border: 0; border-left: 3px solid transparent; text-align: left; padding: 9px 25px 10px; cursor: pointer; font-size: 20px; color: var(--dim); }
@@ -61,7 +63,7 @@ input[type=range]::-moz-range-track { height: 2px; background: rgba(239, 230, 21
 table.k { border-collapse: collapse; } table.k td { padding: 5px 26px 5px 0; border-bottom: 1px solid rgba(239, 230, 210, .08); } table.k td:first-child { font-weight: 700; white-space: nowrap; }
 /* photo + dev */
 #photo { position: absolute; right: 22px; top: 22px; width: 330px; background: var(--panel); border: 1px solid var(--line); padding: 16px 20px 18px; pointer-events: auto; max-height: calc(100vh - 44px); overflow: auto; } #photo h3 { font: 600 25px/1 var(--serif); margin: 0 0 8px; }
-body:has(#menu) #dev { display: none; }
+body:has(#menu) #dev { display: none; } @media (min-width: 1280px) { body:has(#menu.half) #dev { display: block; left: auto; right: 16px; } }
 #dev .bench table { width: 100%; border-collapse: collapse; font: 500 12.5px/1.5 var(--mono); margin-bottom: 10px; } #dev .bench th { text-align: right; color: var(--dim); font-weight: 500; } #dev .bench td { text-align: right; } #dev .bench td:first-child, #dev .bench th:first-child { text-align: left; }
 #photo .row, #dev .row { grid-template-columns: 1fr 1fr 52px; gap: 10px; padding: 5px 0; } #photo .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 #dev { position: absolute; left: 16px; top: 16px; width: 380px; max-height: calc(100vh - 32px); overflow: auto; background: var(--panel); border: 1px solid var(--line); padding: 12px 16px 16px; pointer-events: auto; font-size: 15px; } #dev pre { font: 500 12.5px/1.45 var(--mono); margin: 0 0 10px; white-space: pre-wrap; } #dev canvas { width: 100%; height: 56px; display: block; background: #07090c; margin-bottom: 8px; } #dev label { display: flex; gap: 8px; align-items: center; } #dev .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; margin-bottom: 8px; } #dev select { width: 100%; background: #1a1f27; border: 1px solid var(--line); padding: 4px; }
