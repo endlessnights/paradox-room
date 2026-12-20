@@ -10,6 +10,8 @@ export class LightRig {
   private lamps: { light: THREE.SpotLight; spec: LampSpec }[] = [];
   readonly keySpots: THREE.SpotLight[] = [];
   sunDirty = true;
+  /** Off: no shadow map is drawn any more; the lamps and the sun then shine through everything. */
+  shadows = true;
 
   constructor(specs: LampSpec[], shadowSize: number, keyCount: number) {
     this.group.name = 'lights';
@@ -52,6 +54,7 @@ export class LightRig {
     for (const { light, spec } of this.lamps) light.intensity = spec.intensity * (spec.group === 'lampsWarm' ? d.lampW * scale.warm : d.lampC * scale.cool);
   }
   update(): void {
+    if (!this.shadows) { this.sunDirty = false; return; }
     if (this.sunDirty && this.sun.intensity > 0) { this.sun.shadow.needsUpdate = true; this.sunDirty = false; }
   }
 }

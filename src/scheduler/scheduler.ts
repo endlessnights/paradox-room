@@ -125,7 +125,7 @@ export class Scheduler {
     let checks = 14, first: Entry | null = null; const mirrors = this.viewpoints.length > 0;
     for (const e of this.entries) {
       e.distance = Math.max(0, eye.distanceTo(e.center) - e.radius * 0.6);
-      const inRange = e.distance < this.maxDistance;
+      const inRange = e.distance < this.maxDistance + (e.visible ? 1.5 : 0);
       // Rooms that can only be reached through a portal keep their exhibit awake while somebody is in there or looks in.
       let home = false, near = false; for (const b of e.exp.annex) { if (b.containsPoint(eye)) home = near = true; else for (const v of this.viewpoints) if (b.containsPoint(v)) near = true; }
       if (home) e.distance = Math.min(e.distance, 1);

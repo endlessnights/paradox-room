@@ -1,5 +1,6 @@
 import { h, row, seg, slider } from './dom';
 import { L, t } from '../core/i18n';
+import { TUNES, type Tune } from '../settings/advanced';
 import { settings, PROFILES, type LampMode } from '../settings/settings';
 import { CATEGORY } from '../interaction/consoles';
 import { HALLS, PLAN } from '../environment/plan';
@@ -9,9 +10,12 @@ import type { Lang, QualityName } from '../core/types';
 type Page = 'map' | 'settings' | 'keys' | 'about';
 const QN: Record<QualityName, [string, string]> = { compatibility: ['Совместимость', 'Compatibility'], performance: ['Производительность', 'Performance'], balanced: ['Баланс', 'Balanced'], high: ['Высокое', 'High'], ultra: ['Ультра', 'Ultra'], cinematic: ['Кино', 'Cinematic'] };
 
+const FMT: Record<string, (v: number) => string> = { pc: (v) => `${Math.round(v * 100)} %`, m: (v) => t(L(`${v} м`, `${v} m`)), hz: (v) => t(L(`${v} Гц`, `${v} Hz`)), ms: (v) => t(L(`${v} мс`, `${v} ms`)), x: (v) => `${+v.toFixed(2)}x`, ev: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`, px: (v) => `${v}` };
+
 export class Menu {
   private el: HTMLElement | null = null;
   page: Page = 'map';
+  private kept: Page | null = null; private opened = new Set<number>();
   private floor: 0 | 1 = 0;
   private hall = 'atrium';
   constructor(private app: App, private root: HTMLElement) {}
@@ -21,6 +25,7 @@ export class Menu {
   show(page: Page): void {
     this.page = page;
     if (!this.el) { const p = this.app.player.position; this.floor = p.y > 4 ? 1 : 0; this.hall = this.app.hall?.id ?? 'atrium'; }
+    const top = this.el && this.kept === page ? this.el.querySelector('main')?.scrollTop ?? 0 : 0; this.kept = page;
     this.el?.remove();
     const nav = h('nav', {}, h('h2', {}, t(L('Комната парадоксов', 'The Paradox Room'))),
       ...([['map', L('Карта', 'Map')], ['settings', L('Настройки', 'Settings')], ['keys', L('Управление', 'Controls')], ['about', L('О музее', 'About')]] as const).map(([id, n]) => h('button', { 'aria-current': String(id === page), onclick: () => this.show(id) }, t(n))),
@@ -29,7 +34,7 @@ export class Menu {
     const main = h('main', {});
     this[page](main);
     this.el = h('div', { id: 'menu', role: 'dialog' }, nav, main);
-    this.root.append(this.el); this.app.onMenu(true);
+    this.root.append(this.el); main.scrollTop = top; this.app.onMenu(true);
   }
   private map(m: HTMLElement): void {
     const NS = 'http://www.w3.org/2000/svg', s = (n: string, a: Record<string, any>, txt?: string) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (txt) e.textContent = txt; return e; };
@@ -73,14 +78,38 @@ export class Menu {
       num(t(L('Время суток', 'Time of day')), 'timeOfDay', 0, 23.98, 0.05, hm), yes(t(L('Время идёт само', 'Time passes by itself')), 'autoTime'),
       row(t(L('Освещение', 'Lighting')), seg<LampMode>([{ v: 'auto', name: t(L('Само', 'Auto')) }, { v: 'gallery', name: t(L('Полное', 'Full')) }, { v: 'warm', name: t(L('Тёплое', 'Warm')) }, { v: 'dim', name: t(L('Приглушённое', 'Dim')) }, { v: 'off', name: t(L('Выключено', 'Off')) }], S.get('lamps'), (v) => S.set('lamps', v))),
       h('h3', {}, t(L('Изображение', 'Image'))),
-      row(t(L('Качество', 'Quality')), seg<QualityName>(PROFILES.map((p) => ({ v: p.name, name: t(L(...QN[p.name])) })), S.get('quality') as QualityName, (v) => S.set('quality', v))),
+      row(t(L('Качество', 'Quality')), (this.preset = h('div', {}))),
       yes(t(L('Подстраивать под скорость', 'Adapt to frame rate')), 'adaptive'), num(t(L('Угол обзора', 'Field of view')), 'fov', 45, 100, 1, (v) => `${v}°`),
       row(t(L('Графический режим', 'Graphics backend')), seg([{ v: 'auto', name: t(L('Сам', 'Auto')) }, { v: 'webgpu', name: 'WebGPU' }, { v: 'webgl2', name: 'WebGL 2' }], S.get('backend'), (v) => { S.set('backend', v as any); this.app.persist(); location.reload(); })),
       h('p', { class: 'note' }, t(L(`Сейчас работает ${this.app.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}. Смена режима перезагрузит страницу, состояние зала сохранится.`, `Running on ${this.app.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}. Switching reloads the page; the hall keeps its state.`))),
+      this.advanced(),
       h('h3', {}, t(L('Звук', 'Sound'))), num(t(L('Общая громкость', 'Master volume')), 'volMaster', 0, 1, 0.01, pc), num(t(L('Музыка', 'Music')), 'volMusic', 0, 1, 0.01, pc), num(t(L('Звуки зала', 'Hall sounds')), 'volFx', 0, 1, 0.01, pc),
       h('h3', {}, t(L('Движение', 'Movement'))), num(t(L('Чувствительность мыши', 'Mouse sensitivity')), 'sensitivity', 0.2, 3, 0.05, (v) => v.toFixed(2)), yes(t(L('Инверсия по вертикали', 'Invert vertical look')), 'invertY'), yes(t(L('Покачивание при ходьбе', 'Head bob')), 'headBob'),
       h('h3', {}, t(L('Прочее', 'Other'))), row(t(L('Язык', 'Language')), seg<Lang>([{ v: 'ru', name: 'Русский' }, { v: 'en', name: 'English' }], S.get('lang'), (v) => { S.set('lang', v); this.show('settings'); })),
       row(t(L('Сбросить все экспонаты', 'Reset all exhibits')), h('button', { class: 'btn danger', onclick: () => { this.app.resetAll(); this.app.hud.toast(L('Все экспонаты в исходном состоянии', 'All exhibits are back to their initial state')); } }, t(L('Сбросить', 'Reset')))));
+  }
+  private preset!: HTMLElement;
+  /** The presets, and "Custom" once something was changed by hand. */
+  private drawPreset(): void {
+    const q = settings.get('quality'), list: { v: string; name: string }[] = PROFILES.map((p) => ({ v: p.name, name: t(L(...QN[p.name])) })); if (q === 'custom') list.push({ v: 'custom', name: t(L('Своё', 'Custom')) });
+    this.preset.replaceChildren(seg(list, q, (v) => { if (v === 'custom') return; settings.set('quality', v as QualityName); this.show('settings'); }));
+  }
+  private advanced(): HTMLElement {
+    this.drawPreset(); const gpu = this.app.backend === 'webgpu', box = h('div', { class: 'tunes' });
+    box.append(h('h3', {}, t(L('Подробные настройки графики', 'Detailed graphics settings'))), h('p', { class: 'note' }, t(L('Любая правка превращает выбранное качество в профиль «Своё». Он сохраняется; чтобы вернуться, выберите готовое качество выше.', 'Any change turns the chosen quality into the profile "Custom". It is remembered; to go back pick a preset above.'))));
+    TUNES.forEach((g, i) => {
+      const d = h('details', this.opened.has(i) ? { open: true } : {}, h('summary', {}, t(g.title)), ...g.items.map((x) => this.tuneRow(x, gpu)));
+      d.addEventListener('toggle', () => { if (d.open) this.opened.add(i); else this.opened.delete(i); }); box.append(d);
+    });
+    return box;
+  }
+  private tuneRow(x: Tune, gpu: boolean): HTMLElement {
+    const now = settings.profile[x.key] as number | boolean, off = !!x.gpu && !gpu, name = t(x.label), put = (v: number | boolean) => { const was = settings.get('quality'); settings.tune(x.key, v); if (was !== 'custom') this.drawPreset(); };
+    const control = x.kind === 'range' ? slider(x.min, x.max, x.step, now as number, FMT[x.fmt ?? 'x'], put, name)
+      : x.kind === 'bool' ? [seg([{ v: '1', name: t(L('Да', 'Yes')) }, { v: '0', name: t(L('Нет', 'No')) }], now ? '1' : '0', (v) => put(v === '1'))]
+      : [seg(x.options.map((o) => ({ v: String(o.v), name: t(o.name) })), String(now), (v) => put(+v))];
+    const r = row(name, ...control, h('small', {}, off ? t(L('Работает только с WebGPU, сейчас включён WebGL 2.', 'Works only with WebGPU; WebGL 2 is running now.')) : t(x.hint)));
+    if (off) { r.classList.add('off'); for (const e of r.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) e.disabled = true; } return r;
   }
   private keys(m: HTMLElement): void {
     const K: [string, string, string][] = [['W A S D', 'Идти', 'Walk'], ['Shift', 'Быстрее', 'Run'], ['Мышь / Mouse', 'Смотреть; без захвата курсора: правая кнопка', 'Look; with a free cursor hold the right button'], ['E / ЛКМ', 'Нажать, повернуть, взять, положить', 'Press, turn, pick up, put down'], ['Колесо / Wheel', 'Крутить ручку или листать табличку; с предметом в руках: ближе и дальше', 'Turn a knob or a plaque page; with an object in hand: nearer and farther'], ['ПКМ / RMB', 'Вертеть предмет в руках', 'Rotate the object in hand'], ['Ctrl', 'Точная настройка ручек', 'Fine knob adjustment'], ['F', 'Свободный полёт (Space вверх, C вниз, N сквозь стены)', 'Free flight (Space up, C down, N through walls)'], ['V', 'Взглянуть изнутри ближайшей установки, если у неё есть камера', 'Look from inside the nearest installation when it has a camera'], ['X', 'Пауза ближайшего экспоната', 'Pause the nearest exhibit'], ['R', 'Сбросить ближайший экспонат', 'Reset the nearest exhibit'], ['[ ]', 'Замедлить и ускорить ближайший экспонат', 'Slow down and speed up the nearest exhibit'], ['L', 'Сменить освещение зала', 'Change hall lighting'], ['T', 'Перевести время на два часа', 'Move the clock two hours'], ['M', 'Карта', 'Map'], ['P', 'Фоторежим', 'Photo mode'], ['Q', 'Освободить курсор, не открывая меню', 'Free the cursor without a menu'], ['H', 'Скрыть подсказки', 'Hide the hints'], ['` / F3', 'Панель разработчика', 'Developer panel']];

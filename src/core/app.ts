@@ -21,6 +21,9 @@ import { AtriumFloor } from '../environment/atriumFloor';
 import { Landscape } from '../environment/landscape';
 import { dayState, giFill, giWeights, type DayState } from '../environment/daylight';
 import { HALLS, PLAN, hallAt, type HallSpec } from '../environment/plan';
+import { TUNE, type TuneKey } from '../settings/advanced';
+import { SCREENS } from '../visual/screen';
+import { showContacts } from '../visual/contact';
 import { settings, type LampMode, type QualityProfile } from '../settings/settings';
 import { Physics } from '../physics/physics';
 import { Player } from '../physics/player';
@@ -149,7 +152,7 @@ export class App {
     this.player.events.on('step', ({ speed }) => this.audio.footstep(this.player.position, speed));
     this.player.events.on('land', () => this.audio.footstep(this.player.position, 5));
     this.bindInput(canvas);
-    settings.events.on('change', (k) => this.onSetting(k));
+    settings.events.on('change', (k) => this.onSetting(k)); settings.events.on('tune', (k) => this.onTune(k));
 
     progress(0.34, t(L('Развешиваю свет', 'Hanging the lights'))); await tick();
     this.camera.updateMatrixWorld();
@@ -260,22 +263,41 @@ export class App {
     else if (k === 'adaptive') { this.governor.reset(); this.adapt(); }
     else if (k === 'quality') { this.governor.reset(); this.applyQuality(true); }
   }
-  /** What the governor decided, applied without building a single shader. */
+  /** Everything that can be set without building a shader: the profile, eased by what the governor decided. */
   private adapt(): void {
-    const g = this.governor, p = settings.profile, A = this.scheduler.tune, r = g.relief;
-    this.pipe.setScale(g.scale);
-    this.detail.bias = (p.level <= 1 ? 1.8 : 1) + 0.3 * r; this.keys.every = 4 + 4 * r;
-    A.budget = [ACTIVITY.budget, 3, 2, 1.5][r]; A.farHz = [ACTIVITY.farHz, 12, 8, 5][r]; A.nearHz = [ACTIVITY.nearHz, 60, 30, 30][r];
-    this.portals.depthLimit = r >= 2 ? 1 : 9; this.dust?.setAmount((p.dust / 1.5) * (r >= 3 ? 0.5 : 1));
+    const g = this.governor, p = settings.profile, A = this.scheduler.tune, r = g.relief, gl = this.backend !== 'webgpu';
+    this.pipe.setScale(g.scale); this.pipe.grade(p);
+    this.detail.bias = 1 / p.detail + 0.3 * r; this.keys.every = p.shadowEvery + 4 * r; this.keys.on = p.shadows;
+    Object.assign(A, { activeRadius: p.activeRadius, nearRadius: Math.max(p.nearRadius, p.activeRadius), stillRadius: Math.max(p.stillRadius, p.nearRadius), pauseHidden: p.pauseHidden, prime: p.prime, culling: p.culling, full: p.fullSim });
+    A.budget = p.budget * [1, 0.75, 0.5, 0.375][r]; A.farHz = p.farHz * [1, 0.8, 0.55, 0.35][r]; A.nearHz = Math.min(ACTIVITY.nearHz, [60, 60, 30, 30][r]);
+    this.scheduler.maxDistance = p.viewDistance; SCREENS.rate = p.screenRate; showContacts(p.contact);
+    const s = this.rig.sun.shadow; if (s.mapSize.x !== p.shadowSize) { s.mapSize.set(p.shadowSize, p.shadowSize); this.rig.sunDirty = true; }
+    s.radius = p.shadowSoft; s.intensity = p.shadows ? 1 : 0; for (const l of this.rig.keySpots) { l.shadow.radius = p.shadowSoft * 1.2; l.shadow.intensity = p.shadows ? 1 : 0; }
+    if (p.shadows && !this.rig.shadows) this.rig.sunDirty = true; this.rig.shadows = p.shadows;
+    this.portals.depthLimit = r >= 2 ? 1 : 9; if (!gl) this.dust?.setAmount((p.dust / 1.5) * (r >= 3 ? 0.5 : 1));
+    this.fast.bump();
   }
+  /** One setting was moved by hand. What needs new shaders or buffers waits until the hand has come to rest. */
+  private onTune(k: TuneKey): void {
+    const p = settings.profile, d = TUNE.get(k)!; this.ctx.quality = p; this.adapt(); if (k === 'target' || k === 'minScale' || k === 'maxScale') this.governor.reset();
+    if (d.renew === 'live' && k !== 'portalScale' && k !== 'portalDepth') return; if (d.renew === 'load') return;
+    this.renew.add(k); clearTimeout(this.renewTimer); this.renewTimer = window.setTimeout(() => {
+      const ks = [...this.renew], of = (r: string) => ks.some((x) => TUNE.get(x)!.renew === r), q = settings.profile; this.renew.clear(); this.fast.bump();
+      if (of('image')) this.pipe.build(q); if (of('size')) this.resize(); if (ks.includes('portalScale') || ks.includes('portalDepth') || ks.includes('msaa')) this.portals.setQuality(q);
+      if (of('floor') || ks.includes('msaa')) this.refloor(); if (ks.includes('shadowSpots')) this.rekey(q);
+      if (ks.includes('raySteps') || ks.includes('simScale')) for (const e of this.entries) if (e.state === 'ready') e.exp.setQuality(q);
+      this.adapt();
+    }, 350);
+  }
+  private due = 0;
+  private renew = new Set<TuneKey>(); private renewTimer = 0;
+  private refloor(): void { this.scene.remove(this.floor.mesh); this.floor.mesh.geometry.dispose(); (this.floor.mesh.material as THREE.Material).dispose(); this.newFloor(); }
+  private rekey(p: QualityProfile): void { this.rig.setKeyCount(this.backend === 'webgpu' ? p.shadowSpots : 0); this.keys = new KeySpots(this.rig.keySpots); this.keys.apply(this.day); }
   applyQuality(full = false): void {
-    const p = settings.profile; this.fast.bump();
-    this.pipe.build(p); this.resize(); this.portals.setQuality(p); this.adapt(); this.ctx && (this.ctx.quality = p);
-    if (full) {
-      this.rig.setKeyCount(this.backend === 'webgpu' ? p.shadowSpots : 0); this.keys = new KeySpots(this.rig.keySpots); this.keys.apply(this.day);
-      this.scene.remove(this.floor.mesh); this.floor.mesh.geometry.dispose(); (this.floor.mesh.material as THREE.Material).dispose(); this.newFloor();
-      for (const e of this.entries) if (e.state === 'ready') e.exp.setQuality(p);
-    }
+    const p = settings.profile; this.fast.bump(); if (this.ctx) this.ctx.quality = p;
+    this.pipe.build(p); this.resize(); this.portals.setQuality(p);
+    if (full) { this.rekey(p); this.refloor(); for (const e of this.entries) if (e.state === 'ready') e.exp.setQuality(p); }
+    this.adapt();
   }
   private newFloor(): void {
     this.floor = new AtriumFloor(this.lib); this.floor.skip = () => (this.furniture ? this.unreflected() : []); this.scene.add(this.floor.mesh);
@@ -284,7 +306,7 @@ export class App {
   switchBackend(): void { settings.set('backend', this.backend === 'webgpu' ? 'webgl2' : 'webgpu'); this.persist(); location.reload(); }
   resize(): void {
     this.fast.bump();
-    this.renderer.setPixelRatio(Math.min(2, devicePixelRatio) * settings.profile.pixelRatio); this.renderer.setSize(innerWidth, innerHeight);
+    this.renderer.setPixelRatio(Math.min(settings.profile.maxDpr, devicePixelRatio) * settings.profile.pixelRatio); this.renderer.setSize(innerWidth, innerHeight);
     this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix();
     if (this.tracer?.active) this.tracer.resize();
   }
@@ -362,6 +384,7 @@ export class App {
 
   // ---------------------------------------------------------------- frame
   private frame(now: number): void {
+    const cap = settings.profile.fpsCap; if (cap && !this.photo.active) { const step = 1000 / cap; if (now < this.due - 1.5) return; this.due = Math.max(this.due + step, now); }
     const raw = this.last ? now - this.last : 16; this.last = now;
     const dt = Math.min(0.1, raw / 1000), t0 = performance.now(), K = this.keysDown, P = this.player;
     this.time += dt; this.frameNo++;
@@ -397,7 +420,7 @@ export class App {
     else { this.portals.render(this.camera, (p) => this.portalHidden(p, eye)); this.pipe.render(); }
     const i = this.renderer.info as any; this.frameStats.calls = i.render.drawCalls; this.frameStats.tris = i.render.triangles; this.frameStats.compute = i.compute?.frameCalls ?? 0; this.frameStats.cpu = performance.now() - t0;
     this.hud.update(dt); this.dev.frame(raw); if (this.reader.open && P.velocity.length() > 1.2) this.reader.close();
-    if (settings.get('adaptive') && this.started && !this.photo.active && !this.streaming && !document.hidden && this.governor.update(raw, this.frameStats.cpu, dt, { target: 60, min: settings.profile.minScale, max: 1 })) this.adapt();
+    if (settings.get('adaptive') && this.started && !this.photo.active && !this.streaming && !document.hidden && this.governor.update(raw, this.frameStats.cpu, dt, { target: settings.profile.fpsCap ? Math.min(settings.profile.fpsCap, settings.profile.target) : settings.profile.target, min: Math.min(settings.profile.minScale, settings.profile.maxScale), max: settings.profile.maxScale })) this.adapt();
     this.remember(dt);
   }
   /** The exhibit whose handle, knob or loose part the visitor holds, and for three seconds after letting go. */
@@ -447,10 +470,10 @@ export class App {
     // Eye adaptation: a dark hall opens the pupil, but only part of the way.
     const a = this.gi.sampleL0(eye), f = P3.copy(eye).addScaledVector(this.player.forward(V3), 4), b = this.gi.sampleL0(f, C3), lum = 0.5 * (a.r * 0.21 + a.g * 0.72 + a.b * 0.07) + 0.5 * (b.r * 0.21 + b.g * 0.72 + b.b * 0.07);
     this.lum = lum;
-    this.pipe.godrayStrength.value = eye.y < -20 ? 0 : 0.05 * this.day.sunI; // no sunbeams in the hidden rooms
+    this.pipe.godrayStrength.value = eye.y < -20 ? 0 : 0.05 * this.day.sunI * settings.profile.haze; // no sunbeams in the hidden rooms
     const goal = +(this.q.get('ex') ?? 0) || THREE.MathUtils.clamp(1.42 * Math.pow(Math.max(lum, 0.01), -0.42), 0.8, 4);
     this.exposure += (goal - this.exposure) * (this.frameNo < 5 ? 1 : 1 - Math.exp(-1.6 * dt));
-    this.pipe.exposure.value = this.exposure * (this.photo.active ? 2 ** this.photo.exposure : 1);
+    this.pipe.exposure.value = this.exposure * 2 ** (settings.profile.ev + (this.photo.active ? this.photo.exposure : 0));
     GLOW.value = Math.pow(1.2 / this.exposure, 0.85);
     if (this.pipe.fade.value < 1) this.pipe.fade.value = Math.min(1, this.pipe.fade.value + dt * 2.6);
     if (this.photo.active) { this.pipe.focus.value = this.photo.focus; this.pipe.focalRange.value = 0.35 + this.photo.focus * 0.45; this.pipe.bokeh.value = this.photo.aperture; }
