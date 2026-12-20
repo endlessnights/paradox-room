@@ -20,7 +20,7 @@ import { Furnishing } from '../environment/furnishing';
 import { AtriumFloor } from '../environment/atriumFloor';
 import { Landscape } from '../environment/landscape';
 import { dayState, giFill, giWeights, type DayState } from '../environment/daylight';
-import { HALLS, PLAN, hallAt, type HallSpec } from '../environment/plan';
+import { HALLS, PLAN, astray, hallAt, type HallSpec } from '../environment/plan';
 import { TUNE, type TuneKey } from '../settings/advanced';
 import { SCREENS } from '../visual/screen';
 import { showContacts } from '../visual/contact';
@@ -51,6 +51,7 @@ const SUBS: Partial<Record<HallSpec['id'], ReturnType<typeof L>>> = {
   atrium: L('Тень четырёхмерного тела', 'The shadow of a four-dimensional body'), topology: L('Поверхности с одной стороной и узлы', 'One-sided surfaces and knots'), fourd: L('Многогранники и вращения в 4D', 'Polytopes and rotations in 4D'), optics: L('Линзы, лазеры, интерференция', 'Lenses, lasers, interference'), quantum: L('Вероятности по одной частице', 'Probability, one particle at a time'), illusions: L('Обойдите каждый предмет кругом', 'Walk round every object'), noneuclid: L('Здесь прямые ведут себя иначе', 'Straight lines behave differently here'), chaos: L('Одинаковое начало, разный конец', 'Same beginning, different ending'), fractals: L('Бесконечная детализация', 'Endless detail'), cosmos: L('Гравитация и свет', 'Gravity and light'), waves: L('Вода, звук, магниты', 'Water, sound, magnets'), mathart: L('Красота, которую можно вычислить', 'Beauty that can be computed'),
 };
 
+const _safe = new THREE.Vector3();
 export class App {
   renderer!: THREE.WebGPURenderer;
   backend!: BackendName;
@@ -386,6 +387,16 @@ export class App {
   leaveInside(): void { if (!this.inside) return; this.inside = null; this.player.enabled = true; this.pipe.fade.value = 0; this.camera.up.set(0, 1, 0); }
 
   // ---------------------------------------------------------------- frame
+  private safe = new THREE.Vector3(0, 0.02, 13.4); private rescued = -60;
+  /** Brings a visitor who fell out of the museum, or flew too far from it, back to where they last stood on a floor. */
+  private keepInside(): void {
+    const P = this.player, p = P.position; if (this.photo.active || this.inside) return;
+    if (P.grounded && P.up.y > 0.99 && !astray(p.x, p.y, p.z, false) && hallAt(p.x, p.y, p.z)) { if (this.time - this.rescued > 3) this.safe.copy(p); return; }
+    if (!astray(p.x, p.y, p.z, P.fly)) return;
+    if (this.time - this.rescued < 10) this.safe.set(0, 0.02, 13.4); // the same place again: it has a hole, so take the atrium
+    this.rescued = this.time; this.interaction.drop(); P.fly = P.noclip = false; P.setUp(new THREE.Vector3(0, 1, 0), true); P.teleport(_safe.copy(this.safe).setY(this.safe.y + 0.05), P.yaw, 0);
+    this.hud.toast(L('За стенами музея пусто, возвращаем вас в зал', 'There is nothing beyond the museum, back to the hall'));
+  }
   private frame(now: number): void {
     const cap = settings.profile.fpsCap; if (cap && !this.photo.active) { const step = 1000 / cap; if (now < this.due - 1.5) return; this.due = Math.max(this.due + step, now); }
     const raw = this.last ? now - this.last : 16; this.last = now;
@@ -395,6 +406,7 @@ export class App {
     const on = (a: string, b: string) => (K.has(a) || K.has(b) ? 1 : 0);
     P.input.z = on('KeyW', 'ArrowUp') - on('KeyS', 'ArrowDown'); P.input.x = on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft'); P.input.y = on('Space', 'Space') - on('KeyC', 'KeyC'); P.input.run = !!on('ShiftLeft', 'ShiftRight');
     if (!this.menu.open) P.update(dt);
+    this.keepInside();
     if (this.portals.cross(P)) this.interaction.drop();
     this.physics.step(dt); X.mark('physics');
     const fov = this.photo.active ? this.photo.fov : this.inside?.insideView?.fov ?? settings.get('fov');

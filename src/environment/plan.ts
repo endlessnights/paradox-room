@@ -56,3 +56,11 @@ export function hallAt(x: number, y: number, z: number): HallSpec | null {
   for (const h of HALLS) if (x >= h.min[0] && x < h.max[0] && y >= h.min[1] - 0.6 && y < h.max[1] + 0.4 && z >= h.min[2] && z < h.max[2]) return h;
   return null;
 }
+
+/** How far a flying visitor may go: metres from the walls and above the dome, and metres below the floor. */
+export const ROAM = { out: 15, above: 15, below: 3, onFoot: 1 } as const;
+/** True where a visitor is lost: deep under the floor, far outside, or outside the walls without flying, where there is nothing to walk on. */
+export function astray(x: number, y: number, z: number, fly: boolean): boolean {
+  const m = fly ? ROAM.out : ROAM.onFoot;
+  return !(y > -ROAM.below && y < PLAN.domeY + PLAN.domeH + ROAM.above && Math.abs(x) < PLAN.halfX + m && Math.abs(z) < PLAN.halfZ + m);
+}
