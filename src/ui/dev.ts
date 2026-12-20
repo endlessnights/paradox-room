@@ -32,7 +32,7 @@ export class DevPanel {
     A.hud.root.append(this.el);
   }
   private apply(): void {
-    this.app.scene.traverse((o) => { const m = (o as THREE.Mesh).material as any; if (m && 'wireframe' in m && o.name !== 'dev') m.wireframe = this.flags.wire; });
+    this.app.scene.traverse((o) => { const m = (o as THREE.Mesh).material as any; if (m && 'wireframe' in m && o.name !== 'dev' && m.wireframe !== this.flags.wire) { m.wireframe = this.flags.wire; m.needsUpdate = true; } }); // the pipeline and the index buffer are other ones
     if (!this.flags.colliders && this.lines) { this.lines.removeFromParent(); this.lines.geometry.dispose(); this.lines = null; }
     this.boxes.clear(); this.boxes.removeFromParent(); this.rooms.clear(); this.rooms.removeFromParent();
     if (this.flags.zones) { this.app.scene.add(this.rooms); for (const z of HALLS) { const b = new THREE.Box3(new THREE.Vector3(...z.min), new THREE.Vector3(...z.max)), l = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicNodeMaterial({ depthTest: false, transparent: true })); b.getCenter(l.position); b.getSize(l.scale).multiplyScalar(0.985); l.name = z.id; l.renderOrder = 98; this.rooms.add(l); } }
