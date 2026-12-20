@@ -5,8 +5,8 @@
     "types": ["vite/client", "@webgpu/types", "node"],
     "strict": true, "noImplicitAny": true, "skipLibCheck": true,
     "noUnusedLocals": false, "noUnusedParameters": false,
-    "esModuleInterop": true, "resolveJsonModule": true, "isolatedModules": true, "noEmit": true,
+    "esModuleInterop": true, "allowImportingTsExtensions": true, "resolveJsonModule": true, "isolatedModules": true, "noEmit": true,
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "tests", "vite.config.ts", "playwright.config.ts"]
+  "include": ["src", "shared", "server", "tests", "tools/*.ts", "vite.config.ts", "playwright.config.ts"]
 }

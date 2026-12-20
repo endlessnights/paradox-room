@@ -73,3 +73,23 @@ body:has(#menu) #dev { display: none; } @media (min-width: 1280px) { body:has(#m
 #reader .lead { font-size: 24px; line-height: 1.32; margin: 0 0 14px; } #reader h4 { font: 700 17px var(--sans); color: #7a4a10; margin: 14px 0 2px; } #reader section p { margin: 0 0 2px; } #reader .math p { font: 500 15px/1.6 var(--mono); }
 
 body.photo #reticle { display: none; }
+/* group sessions */
+#gbadge { position: absolute; right: 20px; top: 18px; pointer-events: auto; background: rgba(10, 12, 16, .72); border: 1px solid var(--line); padding: 6px 14px 7px; text-align: right; cursor: pointer; display: grid; gap: 1px; max-width: 46vw; }
+#gbadge span { font-size: 17px; } #gbadge small { color: var(--dim); font-size: 15px; } #gbadge.warn { border-color: rgba(255, 150, 110, .55); } #gbadge:hover { border-color: var(--lamp); }
+#gchat { position: absolute; right: 20px; bottom: 20px; width: min(360px, 42vw); pointer-events: auto; background: rgba(10, 12, 16, .78); border: 1px solid var(--line); display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; max-height: 38vh; user-select: text; }
+#gchat .head { display: flex; gap: 8px; align-items: center; background: none; border: 0; border-bottom: 1px solid rgba(239, 230, 210, .1); padding: 5px 10px; cursor: pointer; color: var(--dim); text-align: left; }
+#gchat .head span { flex: 1; } #gchat .head b { background: var(--lamp); color: #16120a; border-radius: 9px; padding: 0 7px; font-size: 14px; }
+#gchat .list { overflow-y: auto; padding: 6px 10px; min-height: 60px; font-size: 16px; line-height: 1.3; overscroll-behavior: contain; }
+#gchat .list p { margin: 0 0 4px; overflow-wrap: anywhere; } #gchat time { color: var(--dim); font: 500 13px var(--mono); } #gchat .list p.lead b { color: var(--lamp); }
+#gchat .more { background: rgba(255, 178, 74, .15); border: 0; padding: 3px; cursor: pointer; color: var(--ink); }
+#gchat form { display: flex; border-top: 1px solid rgba(239, 230, 210, .1); } #gchat input { flex: 1; background: rgba(0, 0, 0, .3); border: 0; padding: 7px 10px; outline: none; }
+#gchat.folded { max-height: none; } #gchat.folded .list, #gchat.folded form, #gchat.folded .more { display: none; }
+.gmodal { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(5, 7, 10, .55); pointer-events: auto; }
+.gmodal > div { background: var(--panel); border: 1px solid var(--line); padding: 26px 32px; max-width: 460px; text-align: center; } .gmodal h3 { font: 600 28px var(--serif); margin: 0 0 10px; } .gmodal p { color: var(--dim); }
+#ginvite { display: grid; gap: 12px; justify-items: center; pointer-events: auto; } #ginvite h2 { font: 600 34px var(--serif); margin: 0; } #ginvite form { display: grid; gap: 10px; justify-items: center; }
+#ginvite input, #menu .field { background: rgba(0, 0, 0, .35); border: 1px solid var(--line); color: var(--ink); padding: 8px 12px; font: inherit; width: min(320px, 70vw); outline: none; } #ginvite input:focus, #menu .field:focus { border-color: var(--lamp); }
+#ginvite .small { font-size: 15px; max-width: 52ch; } #ginvite .err:empty { display: none; }
+button.link { background: none; border: 0; color: var(--dim); text-decoration: underline; cursor: pointer; font: inherit; } button.link:hover { color: var(--ink); }
+#menu .err { color: #ffb0a0; } #menu .err:empty { display: none; } #menu .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#menu .gcode { border: 1px solid var(--line); padding: 10px 16px; margin: 8px 0 18px; background: rgba(255, 178, 74, .05); } #menu .gcode code { font: 500 15px var(--mono); user-select: all; } #menu .gcode code.big { font-size: 24px; letter-spacing: .12em; color: var(--lamp); }
+#menu .warn { color: #ffcf9a; } #menu .row.gm span i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; background: #6b6658; } #menu .row.gm span i.on { background: #7fdc8b; } #menu .row.gm small { color: var(--dim); }

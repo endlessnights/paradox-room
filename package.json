@@ -13,7 +13,9 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "bake": "node tools/bake-gi.mjs",
-    "shots": "node tools/shot.mjs --all"
+    "shots": "node tools/shot.mjs --all",
+    "server": "node server/index.ts",
+    "load:group": "node tools/group-load.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
@@ -27,9 +29,11 @@
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
     "@webgpu/types": "^0.1.74",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "^8.23.4"
   }
 }

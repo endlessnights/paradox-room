@@ -43,8 +43,16 @@ export abstract class Experiment implements ConsoleTarget {
   /** Everything visible; placed in the hall by the layout. +Z faces the visitor, floor at y = 0. */
   readonly root = new THREE.Group();
   readonly params: ParamStore;
-  paused = false;
-  speed = 1;
+  /**
+   * Told about every change of the controls a visitor can see: a parameter (key null), pause or speed (null), or an action such as
+   * '$reset', '$step' or an action parameter. Group sessions listen here to pass the leader's demonstration on; nobody else does.
+   */
+  static control: ((x: Experiment, action: string | null) => void) | null = null;
+  private _paused = false; private _speed = 1;
+  get paused(): boolean { return this._paused; }
+  set paused(v: boolean) { if (v === this._paused) return; this._paused = v; Experiment.control?.(this, null); }
+  get speed(): number { return this._speed; }
+  set speed(v: number) { if (v === this._speed) return; this._speed = v; Experiment.control?.(this, null); }
   /** Simulated seconds since the last reset. */
   time = 0;
   ready = false;
@@ -153,8 +161,8 @@ export abstract class Experiment implements ConsoleTarget {
     }
     if (this.console) { const c = this.def.console || { x: this.def.size.w / 2 + 0.2, z: this.def.size.d / 2 + 0.35, rot: 0 }; if (!(c as any).y) this.contact(c.x, c.z, 0.5, 0.42, true, c.rot ?? 0); }
     if (this.floorPrints.length) this.root.add(contactShadows(this.floorPrints));
-    this.defer(this.params.events.on('change', (e) => { this.drawStamp++; this.onParam(e.key, e.value); }));
-    this.defer(this.params.events.on('action', (k) => { this.drawStamp++; this.onAction(k); }));
+    this.defer(this.params.events.on('change', (e) => { this.drawStamp++; this.onParam(e.key, e.value); Experiment.control?.(this, null); }));
+    this.defer(this.params.events.on('action', (k) => { this.drawStamp++; Experiment.control?.(this, k); this.onAction(k); }));
     this.root.traverse((o) => { if (!(o as THREE.Light).isLight || o.layers.mask === 1) o.layers.set(1); });
     if (this.def.sound) this.voice = ctx.audio.machine(this.def.sound, this.root);
     this.ready = true;
@@ -171,9 +179,9 @@ export abstract class Experiment implements ConsoleTarget {
   wake(seconds: number): void { if (this.ready && !this.paused && seconds > 0.2) { const h = seconds * this.speed; if (this.skip(h)) this.time += h; } }
   /** Moves the model ahead by any length of time at once. Returns false when the model cannot do that. */
   protected skip(_seconds: number): boolean { return false; }
-  step(): void { this.paused = true; this.stepPending++; this.ctx?.consoles.markDirty(this); }
+  step(): void { Experiment.control?.(this, '$step'); this.paused = true; this.stepPending++; this.ctx?.consoles.markDirty(this); }
   reset(): void {
-    this.drawStamp++; this.params.resetAll(); this.paused = false; this.speed = 1; this.time = 0;
+    Experiment.control?.(this, '$reset'); this.drawStamp++; this.params.resetAll(); this.paused = false; this.speed = 1; this.time = 0;
     for (const p of this.props) this.ctx.physics.resetProp(p);
     this.onReset(); this.ctx?.consoles.markDirty(this);
   }

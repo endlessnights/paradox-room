@@ -1,0 +1,17 @@
+# docker compose up -d   →   http://localhost:8787 (put a reverse proxy with HTTPS in front, see docs/GROUP_SESSIONS.md)
+services:
+  paradox:
+    build: .
+    image: paradox-room:latest
+    env_file: [.env]
+    environment:
+      STATIC_DIR: /srv/site
+      DATA_DIR: /data
+    ports: ["127.0.0.1:8787:8787"]
+    volumes: ["paradox-data:/data"]
+    restart: unless-stopped
+    # the server is one Node process; this is far more than it needs for 3 rooms of 48
+    mem_limit: 256m
+    cpus: 1.0
+volumes:
+  paradox-data: {}

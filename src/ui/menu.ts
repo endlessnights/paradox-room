@@ -7,7 +7,7 @@ import { HALLS, PLAN } from '../environment/plan';
 import type { App } from '../core/app';
 import type { Lang, QualityName } from '../core/types';
 
-type Page = 'map' | 'settings' | 'keys' | 'about';
+type Page = 'map' | 'group' | 'settings' | 'keys' | 'about';
 const QN: Record<QualityName, [string, string]> = { compatibility: ['Совместимость', 'Compatibility'], performance: ['Производительность', 'Performance'], balanced: ['Баланс', 'Balanced'], high: ['Высокое', 'High'], ultra: ['Ультра', 'Ultra'], cinematic: ['Кино', 'Cinematic'] };
 
 const FMT: Record<string, (v: number) => string> = { pc: (v) => `${Math.round(v * 100)} %`, m: (v) => t(L(`${v} м`, `${v} m`)), hz: (v) => t(L(`${v} Гц`, `${v} Hz`)), ms: (v) => t(L(`${v} мс`, `${v} ms`)), x: (v) => `${+v.toFixed(2)}x`, ev: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`, px: (v) => `${v}` };
@@ -28,7 +28,7 @@ export class Menu {
     const top = this.el && this.kept === page ? this.el.querySelector('main')?.scrollTop ?? 0 : 0; this.kept = page;
     this.el?.remove();
     const nav = h('nav', {}, h('h2', {}, t(L('Комната парадоксов', 'The Paradox Room'))),
-      ...([['map', L('Карта', 'Map')], ['settings', L('Настройки', 'Settings')], ['keys', L('Управление', 'Controls')], ['about', L('О музее', 'About')]] as const).map(([id, n]) => h('button', { 'aria-current': String(id === page), onclick: () => this.show(id) }, t(n))),
+      ...([['map', L('Карта', 'Map')], ...(this.app.group ? [['group', L('Группа', 'Group')] as const] : []), ['settings', L('Настройки', 'Settings')], ['keys', L('Управление', 'Controls')], ['about', L('О музее', 'About')]] as const).map(([id, n]) => h('button', { 'aria-current': String(id === page), onclick: () => this.show(id) }, t(n))),
       h('button', { onclick: () => { this.close(); this.app.photo.enter(); } }, t(L('Фоторежим', 'Photo mode'))),
       h('div', { class: 'sp' }), h('button', { onclick: () => { this.close(); this.app.lock(); } }, t(L('Вернуться в зал', 'Back to the hall'))));
     const main = h('main', {});
@@ -36,6 +36,9 @@ export class Menu {
     this.el = h('div', { id: 'menu', role: 'dialog', class: page === 'settings' ? 'half' : '' }, nav, main);
     this.root.append(this.el); main.scrollTop = top; this.app.onMenu(true);
   }
+  /** Somebody is typing in the menu: do not redraw it under their fingers. */
+  busy(): boolean { const a = document.activeElement; return !!this.el && !!a && this.el.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'); }
+  private group(m: HTMLElement): void { if (this.app.groupUI) this.app.groupUI.page(m); else this.show('map'); }
   private map(m: HTMLElement): void {
     const NS = 'http://www.w3.org/2000/svg', s = (n: string, a: Record<string, any>, txt?: string) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (txt) e.textContent = txt; return e; };
     const svg = s('svg', { viewBox: '-37 -25 74 50' }), list = h('div', { class: 'list' }), side = h('div', {});

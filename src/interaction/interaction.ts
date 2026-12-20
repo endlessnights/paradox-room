@@ -39,6 +39,8 @@ export class Interaction {
   readonly ray = new THREE.Ray();
   private hitPoint = new THREE.Vector3();
   enabled = true;
+  /** Last word on a press: a group demonstration keeps participants' hands off the controls. */
+  gate: ((i: Interactable) => boolean) | null = null;
   /** Offset of the hand from the middle of the view while something is dragged with a locked pointer, in device units. */
   readonly aim = new THREE.Vector2();
 
@@ -92,6 +94,7 @@ export class Interaction {
     if (this.held) { this.drop(); return true; }
     const i = this.hovered;
     if (!i || !this.enabled) return false;
+    if (this.gate && !this.gate(i)) return true;
     this.active = i; i.onPress?.(this.info(0, 0, fine)); this.events.emit('press', i);
     if (this.held) this.active = null;
     return true;

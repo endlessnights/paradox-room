@@ -1,0 +1,11 @@
+{
+  "name": "paradox-room-group-server",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Group sessions of the Paradox Room: rooms, roles, leader position, pointer, chat, visit statistics. No 3D, no physics.",
+  "engines": { "node": ">=22.18" },
+  "scripts": { "start": "node index.ts" },
+  "dependencies": { "ws": "^8.18.3" }
+}
