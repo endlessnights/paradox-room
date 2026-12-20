@@ -23,6 +23,8 @@ export interface Entry {
   cost: number; lastCost: number; forced: boolean; touched: boolean; cells: string[] | null; since: number; slept: number; reached: boolean; primed: boolean;
   /** Stamp of the last placement of its parts in the world. */
   placed: number;
+  /** Stamp of the last autosave. */
+  saved: number;
 }
 export interface Activity {
   /** Metres around the visitor within which the nearest exhibit is fully active. */
@@ -95,7 +97,7 @@ export class Scheduler {
     exp.root.updateWorldMatrix(true, false);
     const center = new THREE.Vector3(0, h / 2, 0).applyMatrix4(exp.root.matrixWorld);
     const box = new THREE.Box3(new THREE.Vector3(-w / 2, 0, -d / 2), new THREE.Vector3(w / 2, h, d / 2)).applyMatrix4(exp.root.matrixWorld), cells = exp.annex.length ? [] : cellsOf(box);
-    const e: Entry = { exp, center, half: new THREE.Vector3(w / 2, h / 2, d / 2), radius: Math.hypot(w, d, h) / 2 + 0.9, tier: 'near', level: 1, distance: 0, visible: true, misses: 0, nextCheck: 0, pending: (this.entries.length % 8) / 60, cost: 0, lastCost: 0, forced: false, touched: false, cells: cells.length ? cells : null, since: 0, slept: 0, reached: true, primed: false, placed: -1 };
+    const e: Entry = { exp, center, half: new THREE.Vector3(w / 2, h / 2, d / 2), radius: Math.hypot(w, d, h) / 2 + 0.9, tier: 'near', level: 1, distance: 0, visible: true, misses: 0, nextCheck: 0, pending: (this.entries.length % 8) / 60, cost: 0, lastCost: 0, forced: false, touched: false, cells: cells.length ? cells : null, since: 0, slept: 0, reached: true, primed: false, placed: -1, saved: -1 };
     if (!exp.annex.length) { bound(exp.root, reachOf(exp.root, center, e.radius)); inZones(exp.root, e.cells); }
     this.entries.push(e);
     return e;

@@ -43,7 +43,7 @@ export class DevPanel {
     const p = A.player.position, mem = i.memory ?? {};
     this.pre.textContent = [`${(1000 / avg).toFixed(0)} fps   ${avg.toFixed(1)} ms   p95 ${s[Math.floor(s.length * 0.95)].toFixed(1)}`, `draw calls ${A.frameStats.calls}   triangles ${(A.frameStats.tris / 1e6).toFixed(2)} M   compute ${A.frameStats.compute}`,
       `cpu frame ${A.frameStats.cpu.toFixed(1)} ms   sims ${A.scheduler.activeCount} / ${A.scheduler.lastMs.toFixed(2)} ms`, `tiers  active ${tiers.active}  near ${tiers.near}  far ${tiers.far}  sleep ${tiers.sleep}`, `heaviest  ${top}`,
-      `GPU memory about ${((mem.total ?? 0) / 1048576).toFixed(0)} MB   geometries ${mem.geometries ?? 0}   textures ${mem.textures ?? 0}`, `portals ${A.portals.rendered}   adaptive stage ${A.governor.stage}   ${A.backend}  ${A.renderer.domElement.width}x${A.renderer.domElement.height}`, `pos ${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.z.toFixed(1)}   exhibits ${A.entries.filter((e) => e.state === 'ready').length}/${A.entries.length}`, this.report].filter(Boolean).join('\n');
+      `GPU memory about ${((mem.total ?? 0) / 1048576).toFixed(0)} MB   geometries ${mem.geometries ?? 0}   textures ${mem.textures ?? 0}`, `portals ${A.portals.rendered}   render scale ${Math.round(A.governor.scale * 100)}%  relief ${A.governor.relief}   ${A.backend}  ${A.renderer.domElement.width}x${A.renderer.domElement.height}`, `pos ${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.z.toFixed(1)}   exhibits ${A.entries.filter((e) => e.state === 'ready').length}/${A.entries.length}`, this.report].filter(Boolean).join('\n');
   }
   private drawColliders(): void {
     const d = this.app.physics.debugLines();

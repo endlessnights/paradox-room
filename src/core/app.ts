@@ -26,7 +26,7 @@ import { Physics } from '../physics/physics';
 import { Player } from '../physics/player';
 import { Interaction } from '../interaction/interaction';
 import { ConsoleSystem } from '../interaction/consoles';
-import { Scheduler } from '../scheduler/scheduler';
+import { ACTIVITY, Scheduler } from '../scheduler/scheduler';
 import { ZoneView } from '../environment/zones';
 import { AudioEngine } from '../audio/audio';
 import { Hud } from '../ui/hud';
@@ -257,21 +257,20 @@ export class App {
   private onSetting(k: string): void {
     if (k === 'timeOfDay' || k === 'lamps') this.dayDirty = Math.max(this.dayDirty, 1);
     else if (k === 'lang') { setLang(settings.get('lang')); this.photo.redraw(); document.documentElement.lang = settings.get('lang'); }
+    else if (k === 'adaptive') { this.governor.reset(); this.adapt(); }
     else if (k === 'quality') { this.governor.reset(); this.applyQuality(true); }
   }
-  /** Profile after the frame-rate governor has trimmed the secondary effects. */
-  get effective(): QualityProfile {
-    const p = { ...settings.profile }, s = this.governor.stage;
-    if (s >= 1) { p.godrays = false; p.portalDepth = Math.min(1, p.portalDepth); p.dust *= 0.5; }
-    if (s >= 2) { p.ao = false; p.portalScale = Math.min(0.5, p.portalScale); }
-    if (s >= 3) { p.msaa = 0; p.smaa = true; }
-    if (s >= 4) p.pixelRatio = Math.max(p.minScale, p.pixelRatio * 0.8);
-    if (s >= 5) p.pixelRatio = p.minScale;
-    return p;
+  /** What the governor decided, applied without building a single shader. */
+  private adapt(): void {
+    const g = this.governor, p = settings.profile, A = this.scheduler.tune, r = g.relief;
+    this.pipe.setScale(g.scale);
+    this.detail.bias = (p.level <= 1 ? 1.8 : 1) + 0.3 * r; this.keys.every = 4 + 4 * r;
+    A.budget = [ACTIVITY.budget, 3, 2, 1.5][r]; A.farHz = [ACTIVITY.farHz, 12, 8, 5][r]; A.nearHz = [ACTIVITY.nearHz, 60, 30, 30][r];
+    this.portals.depthLimit = r >= 2 ? 1 : 9; this.dust?.setAmount((p.dust / 1.5) * (r >= 3 ? 0.5 : 1));
   }
   applyQuality(full = false): void {
-    const p = this.effective; this.fast.bump();
-    this.pipe.build(p); this.resize(); this.portals.setQuality(p); this.dust?.setAmount(p.dust / 1.5); this.detail.bias = (p.level <= 1 ? 1.8 : 1) + 0.45 * this.governor.stage; this.ctx && (this.ctx.quality = p);
+    const p = settings.profile; this.fast.bump();
+    this.pipe.build(p); this.resize(); this.portals.setQuality(p); this.adapt(); this.ctx && (this.ctx.quality = p);
     if (full) {
       this.rig.setKeyCount(this.backend === 'webgpu' ? p.shadowSpots : 0); this.keys = new KeySpots(this.rig.keySpots); this.keys.apply(this.day);
       this.scene.remove(this.floor.mesh); this.floor.mesh.geometry.dispose(); (this.floor.mesh.material as THREE.Material).dispose(); this.newFloor();
@@ -285,7 +284,7 @@ export class App {
   switchBackend(): void { settings.set('backend', this.backend === 'webgpu' ? 'webgl2' : 'webgpu'); this.persist(); location.reload(); }
   resize(): void {
     this.fast.bump();
-    this.renderer.setPixelRatio(Math.min(2, devicePixelRatio) * this.effective.pixelRatio); this.renderer.setSize(innerWidth, innerHeight);
+    this.renderer.setPixelRatio(Math.min(2, devicePixelRatio) * settings.profile.pixelRatio); this.renderer.setSize(innerWidth, innerHeight);
     this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix();
     if (this.tracer?.active) this.tracer.resize();
   }
@@ -398,8 +397,8 @@ export class App {
     else { this.portals.render(this.camera, (p) => this.portalHidden(p, eye)); this.pipe.render(); }
     const i = this.renderer.info as any; this.frameStats.calls = i.render.drawCalls; this.frameStats.tris = i.render.triangles; this.frameStats.compute = i.compute?.frameCalls ?? 0; this.frameStats.cpu = performance.now() - t0;
     this.hud.update(dt); this.dev.frame(raw); if (this.reader.open && P.velocity.length() > 1.2) this.reader.close();
-    if (settings.get('adaptive') && this.started && !this.photo.active && !this.streaming && !document.hidden && this.governor.update(raw, dt)) this.applyQuality();
-    this.saveTimer += dt; if (this.saveTimer > 6) { this.saveTimer = 0; this.persist(); }
+    if (settings.get('adaptive') && this.started && !this.photo.active && !this.streaming && !document.hidden && this.governor.update(raw, this.frameStats.cpu, dt, { target: 60, min: settings.profile.minScale, max: 1 })) this.adapt();
+    this.remember(dt);
   }
   /** The exhibit whose handle, knob or loose part the visitor holds, and for three seconds after letting go. */
   private inUse(dt: number): void {
@@ -469,10 +468,20 @@ export class App {
       return await new Promise<Blob>((r, j) => cv.toBlob((b) => (b ? r(b) : j(new Error('no image'))), 'image/png'));
     } finally { this.renderer.setPixelRatio(pr); this.renderer.setSize(innerWidth, innerHeight); this.last = 0; this.renderer.setAnimationLoop((n) => this.frame(n)); }
   }
-  persist(): void {
-    if (this.solo || this.q.has('fresh')) return;
+  /** Autosave without a pause: one changed exhibit a frame is noted down, and the notes are written every few seconds. */
+  private remember(dt: number): void {
+    if (this.solo || this.q.has('fresh')) return; this.saveTimer += dt;
+    const E = this.scheduler.entries, e = E.length ? E[this.frameNo % E.length] : null;
+    if (e && e.saved !== e.exp.drawStamp && e.exp.ready) { e.saved = e.exp.drawStamp; const s = e.exp.serialize(); if (s) this.save.exps[e.exp.id] = s; else delete this.save.exps[e.exp.id]; }
+    if (this.saveTimer > 10) { this.saveTimer = 0; this.notePlayer(); saveState(this.save); }
+  }
+  private notePlayer(): void {
     const P = this.player.position, b = this.photo.active ? null : P;
     if (b && this.player.up.y > 0.99 && hallAt(P.x, P.y, P.z)) this.save.player = { p: [+P.x.toFixed(3), +P.y.toFixed(3), +P.z.toFixed(3)], yaw: +this.player.yaw.toFixed(4), pitch: +this.player.pitch.toFixed(4), fly: this.player.fly || undefined };
+  }
+  persist(): void {
+    if (this.solo || this.q.has('fresh')) return;
+    this.notePlayer();
     for (const e of this.entries) if (e.state === 'ready') { const s = e.exp.serialize(); if (s) this.save.exps[e.def.id] = s; else delete this.save.exps[e.def.id]; }
     saveState(this.save); settings.save();
   }

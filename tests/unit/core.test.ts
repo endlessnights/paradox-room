@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { detailState, surfaceArea } from '../../src/rendering/detail';
 import { clampToDef, formatNumber, fromUnit, ParamStore, toUnit } from '../../src/core/params';
 import { parseSave } from '../../src/core/persistence';
-import { Governor, STAGES } from '../../src/core/adaptive';
+import { Governor } from '../../src/core/adaptive';
 import { hzFor, levelFor, Scheduler, tierFor } from '../../src/scheduler/scheduler';
 import { dayState, giWeights, sunDirection } from '../../src/environment/daylight';
 import type { NumberParam, ParamSchema } from '../../src/core/types';
@@ -36,12 +36,12 @@ describe('saved state', () => {
 });
 
 describe('quality governor', () => {
-  it('gives way step by step under load and recovers slowly', () => {
-    const g = new Governor(); let t = 0; while (g.stage < 3 && t < 60) { g.update(45, 0.045); t += 0.045; } expect(g.stage).toBe(3); expect(t).toBeGreaterThan(4);
-    for (let i = 0; i < 3000; i++) g.update(45, 0.045); expect(g.stage).toBe(STAGES - 1);
-    let c = 0; while (g.stage === STAGES - 1 && c < 60) { g.update(10, 0.01); c += 0.01; } expect(c).toBeGreaterThan(10); expect(g.stage).toBe(STAGES - 2);
-  });
-  it('ignores the pause of a hidden tab', () => { const g = new Governor(); for (let i = 0; i < 100; i++) g.update(900, 0.1); expect(g.stage).toBe(0); });
+  const L = { target: 60, min: 0.6, max: 1 }, run = (g: Governor, s: number, frame: (g: Governor) => number, work: number | ((g: Governor) => number)) => { let n = 0; for (let t = 0; t < s;) { const f = frame(g); if (g.update(f, typeof work === 'number' ? work : work(g), f / 1000, L)) n++; t += f / 1000; } return n; };
+  it('gives up pixels when the graphics card is the bottleneck, step by step', () => { const g = new Governor(); run(g, 9, () => 30, 8); expect(g.relief).toBe(0); expect(g.scale).toBeLessThan(1); expect(g.scale).toBeGreaterThan(0.7); run(g, 60, () => 30, 8); expect(g.scale).toBeCloseTo(0.6); });
+  it('gives up distant work, not pixels, when the processor is', () => { const g = new Governor(); run(g, 9, () => 30, 28); expect(g.scale).toBe(1); expect(g.relief).toBeGreaterThan(0); });
+  it('settles instead of swinging', () => { const g = new Governor(), load = (q: Governor) => Math.max(16.7, 24 * q.scale * q.scale); run(g, 60, load, 6); const n = run(g, 600, load, 6); expect(n).toBeLessThan(14); });
+  it('does not react to single spikes or to a hidden tab', () => { const g = new Governor(); let i = 0; expect(run(g, 60, () => (i++ % 60 === 0 ? 120 : 16.7), 6)).toBe(0); for (let k = 0; k < 100; k++) g.update(900, 5, 0.1, L); expect(g.scale).toBe(1); });
+  it('gives everything back when the load is gone', () => { const g = new Governor(); run(g, 40, () => 30, 28); run(g, 400, () => 16.7, 5); expect(g.scale).toBe(1); expect(g.relief).toBe(0); });
 });
 
 const fake = (id: string, x: number, o: any = {}) => { const root = new THREE.Group(); root.position.set(x, 0, 0); return { id, root, ready: true, wake: () => {}, annex: [], console: null, def: { size: { w: 2, d: 2, h: 2 } }, update: vi.fn(), ...o } as any; };

@@ -23,7 +23,7 @@ export class Pipeline {
   readonly fade = uniform(1);
   private rp: THREE.RenderPipeline | null = null;
   private scenePass: any = null;
-  private dofOn = false;
+  private dofOn = false; private scale = 1;
   private profile!: QualityProfile;
 
   constructor(private renderer: THREE.WebGPURenderer, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, private sun: THREE.DirectionalLight, private webgpu: boolean) {}
@@ -32,7 +32,7 @@ export class Pipeline {
     this.profile = profile; this.dofOn = useDof;
     this.rp?.dispose(); this.scenePass?.dispose?.();
     const samples = this.webgpu ? profile.msaa : 0;
-    const sp = (this.scenePass = pass(this.scene, this.camera, { samples }));
+    const sp = (this.scenePass = pass(this.scene, this.camera, { samples })); sp.setResolutionScale(this.scale);
     const color = sp.getTextureNode('output'), depth = sp.getTextureNode('depth');
     let c: N = color.rgb;
     if (profile.ao && this.webgpu) {
@@ -73,6 +73,8 @@ export class Pipeline {
     rp.outputNode = vec4(mid.add(grain).mul(this.fade), 1);
     return rp;
   }
+  /** Share of the window's resolution at which the museum is drawn; the picture is stretched to the window afterwards. */
+  setScale(k: number): void { this.scale = k; this.scenePass?.setResolutionScale(k); }
   setDof(on: boolean): void { if (on !== this.dofOn) this.build(this.profile, on); }
   /** Compiles the pipelines of everything visible on worker threads instead of stalling the first frame. */
   async precompile(): Promise<void> { await this.scenePass.compileAsync(this.renderer); }
