@@ -28,4 +28,6 @@ export function contactShadows(prints: { x: number; z: number; w: number; d: num
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aP', new THREE.Float32BufferAttribute(aP, 2)); g.setAttribute('aH', new THREE.Float32BufferAttribute(aH, 3)); g.setIndex(idx);
   const m = new THREE.Mesh(g, material()); m.name = 'contact'; m.renderOrder = 1; return m;
 }
+/** Switches the dark pools under stands on and off. */
+export const showContacts = (on: boolean): void => { material().visible = on; };
 export const isContactMaterial = (m: unknown): boolean => m === shared;

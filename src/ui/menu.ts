@@ -73,7 +73,7 @@ export class Menu {
       num(t(L('Время суток', 'Time of day')), 'timeOfDay', 0, 23.98, 0.05, hm), yes(t(L('Время идёт само', 'Time passes by itself')), 'autoTime'),
       row(t(L('Освещение', 'Lighting')), seg<LampMode>([{ v: 'auto', name: t(L('Само', 'Auto')) }, { v: 'gallery', name: t(L('Полное', 'Full')) }, { v: 'warm', name: t(L('Тёплое', 'Warm')) }, { v: 'dim', name: t(L('Приглушённое', 'Dim')) }, { v: 'off', name: t(L('Выключено', 'Off')) }], S.get('lamps'), (v) => S.set('lamps', v))),
       h('h3', {}, t(L('Изображение', 'Image'))),
-      row(t(L('Качество', 'Quality')), seg<QualityName>(PROFILES.map((p) => ({ v: p.name, name: t(L(...QN[p.name])) })), S.get('quality'), (v) => S.set('quality', v))),
+      row(t(L('Качество', 'Quality')), seg<QualityName>(PROFILES.map((p) => ({ v: p.name, name: t(L(...QN[p.name])) })), S.get('quality') as QualityName, (v) => S.set('quality', v))),
       yes(t(L('Подстраивать под скорость', 'Adapt to frame rate')), 'adaptive'), num(t(L('Угол обзора', 'Field of view')), 'fov', 45, 100, 1, (v) => `${v}°`),
       row(t(L('Графический режим', 'Graphics backend')), seg([{ v: 'auto', name: t(L('Сам', 'Auto')) }, { v: 'webgpu', name: 'WebGPU' }, { v: 'webgl2', name: 'WebGL 2' }], S.get('backend'), (v) => { S.set('backend', v as any); this.app.persist(); location.reload(); })),
       h('p', { class: 'note' }, t(L(`Сейчас работает ${this.app.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}. Смена режима перезагрузит страницу, состояние зала сохранится.`, `Running on ${this.app.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}. Switching reloads the page; the hall keeps its state.`))),

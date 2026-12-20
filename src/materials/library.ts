@@ -28,7 +28,7 @@ export class MaterialLibrary {
   readonly lampWarm = shared(uniform(1));
   readonly lampCool = shared(uniform(1));
   constructor(renderer: THREE.WebGPURenderer) {
-    this.tex = bakeTextures(renderer, settings.profile.level <= 1 ? 512 : 1024);
+    this.tex = bakeTextures(renderer, settings.profile.texSize, settings.profile.anisotropy);
   }
 
   get(name: MatName | string): THREE.Material {

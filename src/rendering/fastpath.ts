@@ -31,6 +31,9 @@ export interface PassCost { name: string; ms: number; draws: number; fast: numbe
 /** Uniforms shared by many materials and changed by the building itself belong to the render group: one upload per pass instead of one per object. */
 export const shared = <T>(u: T): T => ((u as any).setGroup((TSL as any).renderGroup), u);
 
+/** What a pass changes in the renderer and puts back at its end, unless it fails. */
+const KEEP = ['_currentRenderContext', '_currentRenderObjectFunction', '_handleObjectFunction', '_currentRenderBundle', '_currentSourceMaterial', '_callDepth', '_renderTarget', '_activeCubeFace', '_activeMipmapLevel', '_mrt', '_renderObjectFunction', '_outputRenderTarget'];
+
 const OWNER = Symbol('owner'), SLOTS = Symbol('slots'), STEADY = Symbol('steady'), BOUND = Symbol('bound'), VIEW = Symbol('view'), ZONE = Symbol('zone');
 /** Marks a uniform whose `onObjectUpdate` depends on the camera. */
 export const perView = <T>(u: T): T => ((u as any)[VIEW] = true, u);
@@ -98,7 +101,7 @@ export class FastPath {
   name(c: THREE.Camera, s: string): void { this.names.set(c, s); }
   /** Lets the passes of this camera leave out halls its eye cannot reach. */
   look(c: THREE.Camera, v: Sight): void { this.sights.set(c, v); }
-  begin(): void { const s = this.stats; s.draws = s.fast = s.slow = s.built = s.deferred = s.waiting = s.skippedGroups = s.buildMs = 0; this.spent = 0; for (const p of this.passes.values()) p.ms = p.draws = p.fast = p.tris = p.runs = 0; }
+  begin(): void { const s = this.stats; s.draws = s.fast = s.slow = s.built = s.deferred = s.waiting = s.skippedGroups = s.buildMs = 0; this.spent = 0; if (this.on) (this.renderer as any)._callDepth = -1; for (const p of this.passes.values()) p.ms = p.draws = p.fast = p.tris = p.runs = 0; }
   /** Pipelines finished since the last call. */
   arrived(): number { const n = this.late; this.late = 0; return n; }
   bump(): void { this.epoch++; }
@@ -112,8 +115,19 @@ export class FastPath {
       const node = self.stack.length ? r.lighting.getNode(self.scene) : null, lamps = node ? [...node.getLights()] : null;
       const e = { name, t: performance.now(), inner: 0 }; self.stack.push(e); self.token++;
       let p = self.passes.get(name); if (!p) self.passes.set(name, (p = { name, ms: 0, draws: 0, fast: 0, tris: 0, runs: 0 })); p.runs++;
-      try { return render.call(this, scene, camera); } finally { if (lamps) node.setLights(lamps); self.stack.pop(); self.token++; const d = performance.now() - e.t; p.ms += d - e.inner; const up = self.stack[self.stack.length - 1]; if (up) up.inner += d; }
+      const was = KEEP.map((k) => r[k]), frame = r._nodes?.nodeFrame, id = frame?.renderId, list = r.lighting._cache?.length, nest = r.lighting._activeRenders?.get(scene);
+      try { return render.call(this, scene, camera); } catch (err) {
+        // three.js leaves its state half changed: without this a single error switches off tone mapping and reflections for good
+        KEEP.forEach((k, i) => { r[k] = was[i]; }); if (frame) frame.renderId = id; if (list !== undefined) r.lighting._cache.length = list; if (nest !== undefined) r.lighting._activeRenders.set(scene, nest); else r.lighting._activeRenders?.delete(scene); self.failed(name, err);
+      } finally { if (lamps) node.setLights(lamps); self.stack.pop(); self.token++; const d = performance.now() - e.t; p.ms += d - e.inner; const up = self.stack[self.stack.length - 1]; if (up) up.inner += d; }
     };
+  }
+
+  /** Errors inside passes, by text: each is reported once, counted always. */
+  readonly errors = new Map<string, number>();
+  private failed(pass: string, err: unknown): void {
+    const k = `${pass}: ${err instanceof Error ? err.message : String(err)}`, n = this.errors.get(k) ?? 0; if (n || this.errors.size < 50) this.errors.set(k, n + 1);
+    if (!n) console.error(`[render] ${pass} was cut short`, err);
   }
 
   // ---------------------------------------------------------------- submission
@@ -160,6 +174,9 @@ export class FastPath {
       slot.ctx = ctx; slot.pass = pass; slot.mat = material; slot.src = src; slot.lights = lights; slot.ro = ro; slot.state = state; slot.epoch = self.epoch; slot.matV = material.version; slot.srcV = look.version;
       slot.geo = object.geometry; slot.attrs = attrs; slot.geoV = self.version(object, attrs); slot.stamp = owner ? owner.drawStamp : 0; slot.key = key; slot.recv = object.receiveShadow; slot.count = object.count ?? 0; slot.m.set(object.matrixWorld.elements);
     };
+    // An object that was put off and then thrown away never took its share of the common buffers. The stock code
+    // would still give that share back, and the buffers of everybody else would be destroyed with it.
+    const B = r._bindings, drop = B.deleteForRender; B.deleteForRender = function (ro: any): void { if (this.get(ro).initialized === true) drop.call(this, ro); else this.delete(ro); };
     r._renderObjectDirect = direct; if (r._handleObjectFunction === stock) r._handleObjectFunction = direct;
   }
   private collect(): void {
