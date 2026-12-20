@@ -30,7 +30,7 @@ import { Player } from '../physics/player';
 import { Interaction } from '../interaction/interaction';
 import { ConsoleSystem } from '../interaction/consoles';
 import { ACTIVITY, Scheduler } from '../scheduler/scheduler';
-import { ZoneView } from '../environment/zones';
+import { ZoneView, cellOf } from '../environment/zones';
 import { AudioEngine } from '../audio/audio';
 import { Hud } from '../ui/hud';
 import { Menu } from '../ui/menu';
@@ -51,7 +51,7 @@ const SUBS: Partial<Record<HallSpec['id'], ReturnType<typeof L>>> = {
   atrium: L('Тень четырёхмерного тела', 'The shadow of a four-dimensional body'), topology: L('Поверхности с одной стороной и узлы', 'One-sided surfaces and knots'), fourd: L('Многогранники и вращения в 4D', 'Polytopes and rotations in 4D'), optics: L('Линзы, лазеры, интерференция', 'Lenses, lasers, interference'), quantum: L('Вероятности по одной частице', 'Probability, one particle at a time'), illusions: L('Обойдите каждый предмет кругом', 'Walk round every object'), noneuclid: L('Здесь прямые ведут себя иначе', 'Straight lines behave differently here'), chaos: L('Одинаковое начало, разный конец', 'Same beginning, different ending'), fractals: L('Бесконечная детализация', 'Endless detail'), cosmos: L('Гравитация и свет', 'Gravity and light'), waves: L('Вода, звук, магниты', 'Water, sound, magnets'), mathart: L('Красота, которую можно вычислить', 'Beauty that can be computed'),
 };
 
-const _safe = new THREE.Vector3();
+const _safe = new THREE.Vector3(), _at = new THREE.Vector3();
 export class App {
   renderer!: THREE.WebGPURenderer;
   backend!: BackendName;
@@ -380,8 +380,15 @@ export class App {
   toggleHud(on = !this.hudOn): void { this.hudOn = on; this.hud.setVisible(on); }
   private toggleInside(): void {
     if (this.inside) { this.leaveInside(); return; }
-    const x = this.scheduler.entries.filter((e) => e.exp.insideView && e.distance < 7).sort((a, b) => a.distance - b.distance)[0]?.exp;
-    if (!x) { this.hud.toast(L('Рядом нет установки с внутренней камерой', 'No installation with an inner camera nearby')); return; }
+    // at arm's length from the exhibit itself and in the same hall: not through a wall, not through a ceiling
+    const eye = this.player.eye(_safe), here = hallAt(eye.x, eye.y - 1.2, eye.z), near: { x: AppEntry['exp']; d: number }[] = [];
+    for (const { exp } of this.scheduler.entries) {
+      if (!exp.insideView || !exp.ready) continue; const at = _at.setFromMatrixPosition(exp.root.matrixWorld), there = hallAt(at.x, at.y + 0.1, at.z);
+      if (!here || !there || cellOf(here.id) !== cellOf(there.id)) continue;
+      const { w, d, h } = exp.def.size, q = exp.root.worldToLocal(_at.copy(eye)), dist = Math.hypot(Math.max(0, Math.abs(q.x) - w / 2), Math.max(0, q.y - h, -q.y), Math.max(0, Math.abs(q.z) - d / 2)); if (dist < 1.5) near.push({ x: exp, d: dist });
+    }
+    const x = near.sort((a, b) => a.d - b.d)[0]?.x;
+    if (!x) { this.hud.toast(L('Рядом нет установки с внутренней камерой. Подойдите к ней вплотную', 'No installation with an inner camera here. Step right up to one')); return; }
     this.inside = x; this.player.enabled = false; this.pipe.fade.value = 0; this.hud.toast(L(`${x.insideView!.label.ru}. V: вернуться`, `${x.insideView!.label.en}. V: back`), 5);
   }
   leaveInside(): void { if (!this.inside) return; this.inside = null; this.player.enabled = true; this.pipe.fade.value = 0; this.camera.up.set(0, 1, 0); }
@@ -393,6 +400,7 @@ export class App {
     const P = this.player, p = P.position; if (this.photo.active || this.inside) return;
     if (P.grounded && P.up.y > 0.99 && !astray(p.x, p.y, p.z, false) && hallAt(p.x, p.y, p.z)) { if (this.time - this.rescued > 3) this.safe.copy(p); return; }
     if (!astray(p.x, p.y, p.z, P.fly)) return;
+    for (const e of this.scheduler.entries) for (const b of e.exp.annex) if (b.distanceToPoint(p) < 2) return; // the hidden rooms behind the portals lie far below
     if (this.time - this.rescued < 10) this.safe.set(0, 0.02, 13.4); // the same place again: it has a hole, so take the atrium
     this.rescued = this.time; this.interaction.drop(); P.fly = P.noclip = false; P.setUp(new THREE.Vector3(0, 1, 0), true); P.teleport(_safe.copy(this.safe).setY(this.safe.y + 0.05), P.yaw, 0);
     this.hud.toast(L('За стенами музея пусто, возвращаем вас в зал', 'There is nothing beyond the museum, back to the hall'));

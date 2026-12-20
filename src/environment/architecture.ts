@@ -15,7 +15,7 @@ export interface Opening { at: number; w: number; h: number; sill?: number; arch
 const REGION_SEEN: Record<string, string[]> = (() => {
   const m: Record<string, string[]> = { centre: ['atrium', 'cosmos'], columns: ['atrium', 'cosmos'], bridges: ['atrium'], stairE: ['atrium'], stairW: ['atrium'], dome: ['atrium', 'cosmos'] };
   for (const [s, n, mid, so, g, gn] of [['w', 'quantum', 'topology', 'optics', 'mathart', 'fourd'], ['e', 'waves', 'chaos', 'illusions', 'fractals', 'noneuclid']]) {
-    m[`${s}n0`] = [n, mid, 'cosmos']; m[`${s}m0`] = [mid, n, so, 'atrium']; m[`${s}s0`] = [so, mid, 'atrium'];
+    m[`${s}n0`] = [n, mid, 'cosmos', 'atrium']; m[`${s}m0`] = [mid, n, so, 'atrium']; m[`${s}s0`] = [so, mid, 'atrium'];
     m[`${s}n1`] = [gn, g, 'cosmos', 'atrium']; m[`${s}m1`] = [g, gn, 'atrium']; m[`${s}s1`] = [g, gn, 'atrium'];
   }
   return m;
