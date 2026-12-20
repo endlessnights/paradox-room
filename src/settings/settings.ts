@@ -68,6 +68,8 @@ export interface SettingsData {
   volMusic: number;
   volFx: number;
   showHints: boolean;
+  /** The developer panel: timings, statistics, benchmark. */
+  dev: boolean;
   backend: 'auto' | 'webgpu' | 'webgl2';
 }
 
@@ -79,7 +81,7 @@ function systemLang(): Lang {
 
 export const DEFAULTS: SettingsData = {
   lang: systemLang(), quality: 'high', base: 'high', custom: {}, adaptive: true, timeOfDay: 16.4, autoTime: false, lamps: 'auto',
-  fov: 68, sensitivity: 1, invertY: false, headBob: true, volMaster: 0.8, volMusic: 0.45, volFx: 0.8, showHints: true, backend: 'auto',
+  fov: 68, sensitivity: 1, invertY: false, headBob: true, volMaster: 0.8, volMusic: 0.45, volFx: 0.8, showHints: true, dev: false, backend: 'auto',
 };
 
 class Settings {

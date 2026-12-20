@@ -70,6 +70,14 @@ start). Always take screenshots with the tool below; it uses its own headless Ch
 9. **Cheap.** Per exhibit: at most about 25 draw calls, 150k triangles, 1 ms CPU per frame, and about 1 ms GPU when seen
    from its viewing point. Scale grids and particles by `this.ctx.quality.simScale`, ray marching by `.raySteps`. Skip
    detail when `info.tier` is `far` or `info.distance > 10`. The scheduler already stops hidden exhibits.
+   Look at the result in the developer menu (F3, "detailed"): it lists the most expensive exhibits.
+10. **Sleeps well.** `info.level` is the activity level: 0 in use, 1 nearby, 2 distant, 3 in view but still, 4 out of
+   sight. Levels 3 and 4 get no updates and keep their state. By default an exhibit simply goes on from where it
+   stopped. If time must go on (a pendulum, an orbit with an exact solution), implement `skip(seconds)`: advance the
+   state analytically and return true. Never catch up by running the missed steps.
+11. **Says when it changes.** An exhibit that moves is redrawn in full after each `update`. Whatever you change outside
+   of `tick`, `frame` and parameters (a callback, a worker message) needs `this.drawStamp++`, or the old picture stays.
+   Uniforms with `onObjectUpdate` that read the camera must be wrapped in `perView(...)` from `rendering/fastpath`.
 
 ## API in brief
 

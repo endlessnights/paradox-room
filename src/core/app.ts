@@ -262,6 +262,7 @@ export class App {
   private onSetting(k: string): void {
     if (k === 'timeOfDay' || k === 'lamps') this.dayDirty = Math.max(this.dayDirty, 1);
     else if (k === 'lang') { setLang(settings.get('lang')); this.photo.redraw(); document.documentElement.lang = settings.get('lang'); }
+    else if (k === 'dev') { if (this.dev.open !== settings.get('dev')) this.dev.toggle(); }
     else if (k === 'adaptive') { this.governor.reset(); this.adapt(); }
     else if (k === 'quality') { this.governor.reset(); this.applyQuality(true); }
   }
@@ -317,7 +318,7 @@ export class App {
   // --------------------------------------------------------------- input
   lock(): void { if (!this.photo?.active && this.started) (this.renderer.domElement.requestPointerLock() as any)?.catch?.(() => {}); }
   start(): void {
-    this.started = true; this.audio.start(); this.lock();
+    this.started = true; this.audio.start(); this.lock(); this.onSetting('dev');
     const hl = hallAt(this.player.position.x, this.player.position.y, this.player.position.z); this.hall = hl; if (hl) this.hud.showPlace(hl.name, SUBS[hl.id]);
     if (settings.get('showHints')) this.hud.showKeys(this.save.seen ? 8 : 26); this.save.seen = true;
   }
@@ -372,7 +373,7 @@ export class App {
     else if (c === 'BracketLeft' || c === 'BracketRight') { const x = near(); if (x) { x.speed = Math.min(4, Math.max(0.1, x.speed * (c === 'BracketLeft' ? 0.8 : 1.25))); this.consoles.markDirty(x); this.hud.toast(`×${x.speed.toFixed(2)}`); } }
     else if (c === 'KeyL') { const m: LampMode[] = ['auto', 'gallery', 'warm', 'dim', 'off'], n = m[(m.indexOf(settings.get('lamps')) + 1) % m.length]; settings.set('lamps', n); this.hud.toast({ auto: L('Свет по времени суток', 'Light follows the hour'), gallery: L('Полный свет', 'Full light'), warm: L('Только тёплые лампы', 'Warm lamps only'), dim: L('Полумрак', 'Dimmed'), off: L('Лампы выключены', 'Lamps off') }[n]); }
     else if (c === 'KeyT') { const v = (Math.floor(settings.get('timeOfDay') / 2) * 2 + 2) % 24; settings.set('timeOfDay', v); this.hud.toast(`${String(v).padStart(2, '0')}:00`); }
-    else if (c === 'Backquote' || c === 'F3') this.dev.toggle();
+    else if (c === 'Backquote' || c === 'F3') { this.dev.toggle(); settings.set('dev', this.dev.open); }
   }
   private hudOn = true;
   toggleHud(on = !this.hudOn): void { this.hudOn = on; this.hud.setVisible(on); }
