@@ -31,7 +31,7 @@ export interface PassCost { name: string; ms: number; draws: number; fast: numbe
 /** Uniforms shared by many materials and changed by the building itself belong to the render group: one upload per pass instead of one per object. */
 export const shared = <T>(u: T): T => ((u as any).setGroup((TSL as any).renderGroup), u);
 
-const OWNER = Symbol('owner'), SLOTS = Symbol('slots'), STEADY = Symbol('steady'), BOUND = Symbol('bound'), VIEW = Symbol('view');
+const OWNER = Symbol('owner'), SLOTS = Symbol('slots'), STEADY = Symbol('steady'), BOUND = Symbol('bound'), VIEW = Symbol('view'), ZONE = Symbol('zone');
 /** Marks a uniform whose `onObjectUpdate` depends on the camera. */
 export const perView = <T>(u: T): T => ((u as any)[VIEW] = true, u);
 /** This material looks the same until the epoch changes: the materials of the building and of solid parts. */
@@ -41,6 +41,23 @@ export const isSteady = (m: THREE.Material): boolean => (m as any)[STEADY] === t
 export function own(root: THREE.Object3D, owner: Owner): void { (root as any)[OWNER] = owner; }
 /** World sphere around everything below `o`; passes that do not see it skip the whole branch. null switches it off. */
 export function bound(o: THREE.Object3D, s: THREE.Sphere | null): void { (o as any)[BOUND] = s; }
+
+/** Which halls the branch can be seen from; a pass whose eye reaches none of them leaves it out. */
+export function inZones(o: THREE.Object3D, cells: readonly string[] | null): void { (o as any)[ZONE] = cells; }
+/** Line of sight through the doorways, for the camera of a pass. */
+export interface Sight { open: boolean; reaches(cell: string, c: THREE.Vector3, r: number): boolean }
+
+/** Sphere around everything `root` can show, hidden parts and the reach of its lights included. */
+export function reachOf(root: THREE.Object3D, center: THREE.Vector3, least: number): THREE.Sphere {
+  let r = least; const s = new THREE.Sphere(), v = new THREE.Vector3();
+  root.traverse((o: any) => {
+    if (o.isPointLight || o.isSpotLight) { r = Math.max(r, v.setFromMatrixPosition(o.matrixWorld).distanceTo(center) + (o.distance || 12)); return; }
+    if (!o.geometry || o.frustumCulled === false) return;
+    if (o.isInstancedMesh) { if (!o.count) return; o.computeBoundingSphere(); s.copy(o.boundingSphere); } else { if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere(); s.copy(o.geometry.boundingSphere); }
+    if (!(s.radius >= 0 && s.radius < 1e4)) return; s.applyMatrix4(o.matrixWorld); r = Math.max(r, s.center.distanceTo(center) + s.radius);
+  });
+  return new THREE.Sphere(center.clone(), r + 0.3);
+}
 
 function ownerOf(o: any): Owner | null {
   let v = o[OWNER]; if (v !== undefined) return v;
@@ -62,15 +79,15 @@ export class FastPath {
   /** Counters since the start of the page. */
   readonly total = { built: 0, deferred: 0, async: 0, sync: 0 };
   readonly passes = new Map<string, PassCost>();
-  /** Something was left out of a shadow map or of a probe since the flag was cleared. */
-  missedShadow = false; missed = 0;
+  /** Passes in which something was left out because its shader was not ready. Pictures that stay for long (sun shadow, probes) are taken again. */
+  readonly missed = new Set<string>();
   private spent = 0; private late = 0;
   /** Changes whenever a pass begins or ends. */
   private token = 1;
   private stack: { name: string; t: number; inner: number }[] = [];
   private keyCall = -1; private keyLights: unknown = null; private keyValue = 0;
   private sink: Promise<unknown>[] = [];
-  private names = new WeakMap<THREE.Camera, string>();
+  private names = new WeakMap<THREE.Camera, string>(); private sights = new WeakMap<THREE.Camera, Sight>();
 
   constructor(readonly renderer: THREE.WebGPURenderer, readonly scene: THREE.Scene) {
     this.watch();
@@ -79,7 +96,9 @@ export class FastPath {
   }
   /** Name of the pass in the statistics. */
   name(c: THREE.Camera, s: string): void { this.names.set(c, s); }
-  begin(): void { const s = this.stats; s.draws = s.fast = s.slow = s.built = s.deferred = s.skippedGroups = s.buildMs = 0; this.spent = 0; for (const p of this.passes.values()) p.ms = p.draws = p.fast = p.tris = p.runs = 0; }
+  /** Lets the passes of this camera leave out halls its eye cannot reach. */
+  look(c: THREE.Camera, v: Sight): void { this.sights.set(c, v); }
+  begin(): void { const s = this.stats; s.draws = s.fast = s.slow = s.built = s.deferred = s.waiting = s.skippedGroups = s.buildMs = 0; this.spent = 0; for (const p of this.passes.values()) p.ms = p.draws = p.fast = p.tris = p.runs = 0; }
   /** Pipelines finished since the last call. */
   arrived(): number { const n = this.late; this.late = 0; return n; }
   bump(): void { this.epoch++; }
@@ -89,9 +108,11 @@ export class FastPath {
     const r = this.renderer as any, render = r.render, self = this;
     r.render = function (scene: THREE.Object3D, camera: THREE.Camera) {
       const name = scene !== self.scene ? 'post' : self.names.get(camera) ?? ((camera as any).isOrthographicCamera ? 'sun shadow' : r.getRenderObjectFunction() ? 'spot shadow' : camera.parent && (camera.parent as any).isCubeCamera ? 'probe' : 'other');
+      // a reflection sees other lamps than the view around it; the view gets its own list back
+      const node = self.stack.length ? r.lighting.getNode(self.scene) : null, lamps = node ? [...node.getLights()] : null;
       const e = { name, t: performance.now(), inner: 0 }; self.stack.push(e); self.token++;
       let p = self.passes.get(name); if (!p) self.passes.set(name, (p = { name, ms: 0, draws: 0, fast: 0, tris: 0, runs: 0 })); p.runs++;
-      try { return render.call(this, scene, camera); } finally { self.stack.pop(); self.token++; const d = performance.now() - e.t; p.ms += d - e.inner; const up = self.stack[self.stack.length - 1]; if (up) up.inner += d; }
+      try { return render.call(this, scene, camera); } finally { if (lamps) node.setLights(lamps); self.stack.pop(); self.token++; const d = performance.now() - e.t; p.ms += d - e.inner; const up = self.stack[self.stack.length - 1]; if (up) up.inner += d; }
     };
   }
 
@@ -122,12 +143,12 @@ export class FastPath {
       ro.drawRange = object.geometry.drawRange; ro.group = group;
       const fresh = ro._nodeBuilderState === null;
       if (fresh) {
-        if (self.spent > self.buildBudget) { st.deferred++; self.total.deferred++; self.missed++; if (shadow) self.missedShadow = true; return; }
+        if (self.spent > self.buildBudget) { st.deferred++; self.total.deferred++; self.missed.add(cost?.name ?? ''); return; }
         const t = performance.now(); ro.getNodeBuilderState(); self.full(this, ro);
-        this._pipelines.getForRender(ro, self.async ? self.sink : null); self.collect(shadow);
+        this._pipelines.getForRender(ro, self.async ? self.sink : null); self.collect();
         const d = performance.now() - t; self.spent += d; st.buildMs += d; st.built++; self.total.built++;
-      } else { self.full(this, ro); this._pipelines.getForRender(ro, self.async ? self.sink : null); self.collect(shadow); }
-      if (!this._pipelines.isReady(ro)) { st.waiting++; self.missed++; if (shadow) self.missedShadow = true; return; }
+      } else { self.full(this, ro); this._pipelines.getForRender(ro, self.async ? self.sink : null); self.collect(); }
+      if (!this._pipelines.isReady(ro)) { st.waiting++; self.missed.add(cost?.name ?? ''); return; }
       this.backend.draw(ro, this.info); nodes.updateAfter(ro);
       if (group !== null || clip?.unionClippingCount) return;
       // remember what it was drawn with
@@ -141,9 +162,9 @@ export class FastPath {
     };
     r._renderObjectDirect = direct; if (r._handleObjectFunction === stock) r._handleObjectFunction = direct;
   }
-  private collect(shadow: boolean): void {
+  private collect(): void {
     const n = this.sink.length; if (!n) return;
-    this.total.async += n; for (const p of this.sink.splice(0)) p.then(() => { this.late++; if (shadow) this.missedShadow = true; });
+    this.total.async += n; for (const p of this.sink.splice(0)) p.then(() => { this.late++; }, () => {});
   }
   private full(r: any, ro: any): void {
     r._nodes.updateBefore(ro); r._geometries.updateForRender(ro); r._nodes.updateForRender(ro); r._bindings.updateForRender(ro);
@@ -185,7 +206,11 @@ export class FastPath {
     p.project = function (object: any, camera: any, order: number, list: any, clip: any): void {
       if (object.visible === false) return;
       const b: THREE.Sphere | null | undefined = object[BOUND];
-      if (b && !self.everything && !camera.isArrayCamera && !this._frustum.intersectsSphere(b)) { self.stats.skippedGroups++; return; }
+      if (b && !self.everything && !camera.isArrayCamera) {
+        if (!this._frustum.intersectsSphere(b)) { self.stats.skippedGroups++; return; }
+        const z: readonly string[] | null | undefined = object[ZONE], v = z && self.sights.get(camera);
+        if (v && !v.open) { let seen = false; for (let i = 0; i < z.length && !seen; i++) seen = v.reaches(z[i], b.center, b.radius); if (!seen) { self.stats.skippedGroups++; return; } }
+      }
       project.call(this, object, camera, order, list, clip);
     };
     p.isCulled = function (object: any, camera: any): boolean { return self.everything ? false : culled.call(this, object, camera); };

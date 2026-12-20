@@ -101,6 +101,8 @@ export class PhotonSphere extends Experiment {
   protected onParam(k: string, v: ParamValue): void { if (k === 'pulse') this.flash.value = v ? 1 : 0; else this.dirty = true; }
   protected onAction(k: string): void { if (k === 'edge') { this.params.set('width', 0); this.params.set('rays', 1); this.params.set('mode', 'beam'); this.params.set('b', Math.sign(this.num('b') || 1) * this.border()); } else { this.params.set('mode', 'beam'); this.params.set('b', 0); this.params.set('rays', 25); this.params.set('width', 8); } }
   protected onReset(): void { this.dirty = true; this.clock.value = 0; }
+  /** The phase is exact for any length of time. */
+  protected skip(seconds: number): boolean { this.tick(seconds); return true; }
   protected tick(dt: number): void { this.clock.value = (this.clock.value + dt * 2.6) % 7500; }
   protected frame(dt: number, i: FrameInfo): void {
     if (this.dirty) this.trace(); if (i.tier === 'far') return; this.screen.draw(dt, (g, W, H) => this.paint(g, W, H), i.distance < 6);

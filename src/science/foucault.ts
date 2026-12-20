@@ -18,4 +18,6 @@ export function step(b: Bob, w0: number, w: number, damping: number, dt: number)
 }
 /** Direction of the swing (long axis of the ellipse), 0..π. */
 export function plane(b: Bob, w0: number): number { const ux = b.vx / w0, uy = b.vy / w0, A = b.x * b.x + ux * ux, B = b.y * b.y + uy * uy, C = b.x * b.y + ux * uy, a = 0.5 * Math.atan2(2 * C, A - B); return a < 0 ? a + Math.PI : a; }
+/** The swing seen after the floor has turned: the plane of the pendulum by `angle` further. */
+export function turned(b: Bob, angle: number): Bob { const c = Math.cos(angle), s = Math.sin(angle); return { x: b.x * c - b.y * s, y: b.x * s + b.y * c, vx: b.vx * c - b.vy * s, vy: b.vx * s + b.vy * c }; }
 export const amplitude = (b: Bob, w0: number): number => { const ux = b.vx / w0, uy = b.vy / w0, s = b.x ** 2 + b.y ** 2 + ux ** 2 + uy ** 2, d = b.x * uy - b.y * ux; return Math.sqrt((s + Math.sqrt(Math.max(0, s * s - 4 * d * d))) / 2); };

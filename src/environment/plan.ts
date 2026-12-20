@@ -56,13 +56,3 @@ export function hallAt(x: number, y: number, z: number): HallSpec | null {
   for (const h of HALLS) if (x >= h.min[0] && x < h.max[0] && y >= h.min[1] - 0.6 && y < h.max[1] + 0.4 && z >= h.min[2] && z < h.max[2]) return h;
   return null;
 }
-
-const CENTRE = ['atrium', 'lounge', 'cosmos'], SIDE = [['optics', 'topology', 'quantum'], ['illusions', 'chaos', 'waves']], GALLERY = [['mathart', 'fourd'], ['fractals', 'noneuclid']];
-/** Which halls can be seen from a hall through its doorways, over its railing and across the atrium. Walls hide the rest. */
-export function hallsInSight(from: string): Set<string> {
-  const out = new Set<string>([from]);
-  if (CENTRE.includes(from)) { for (const g of [CENTRE, ...SIDE, ...GALLERY]) for (const h of g) out.add(h); return out; }
-  SIDE.forEach((row, k) => { const i = row.indexOf(from); if (i < 0) return; for (const h of [...CENTRE, ...row, ...(i === 1 ? SIDE[1 - k] : [SIDE[1 - k][i], SIDE[1 - k][1]]), GALLERY[1 - k][0]]) out.add(h); });
-  GALLERY.forEach((row, k) => { const i = row.indexOf(from); if (i < 0) return; for (const h of [...CENTRE, ...row, ...(i ? [GALLERY[1 - k][0]] : GALLERY[1 - k])]) out.add(h); if (i === 0) for (const h of SIDE[1 - k]) out.add(h); });
-  return out;
-}

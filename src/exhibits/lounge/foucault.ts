@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { Experiment } from '../../experiments/experiment';
 import { L, t } from '../../core/i18n';
 import type { FrameInfo } from '../../core/types';
-import { amplitude, plane, step, turnHours, turnRate, type Bob } from '../../science/foucault';
+import { amplitude, plane, step, turnHours, turnRate, type Bob, turned } from '../../science/foucault';
 import { Trails } from '../../visual/lines';
 import { INK, Screen, screenCase } from '../../visual/screen';
 
@@ -59,6 +59,11 @@ export class Foucault extends Experiment {
   private place(): void { const d = new THREE.Vector3(this.b.x, -Math.sqrt(LEN * LEN - this.b.x ** 2 - this.b.y ** 2), -this.b.y).divideScalar(LEN); this.hang.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), d); this.handleObj.position.set(this.b.x, TOP + d.y * LEN, -this.b.y); }
   protected onAction(key: string): void { this.setPins(); if (key === 'start') { this.b = { x: AMP, y: 0, vx: 0, vy: 0 }; this.sand.clear(0); this.turned = 0; } }
   protected onReset(): void { this.onAction('start'); this.place(); }
+  /** Nobody looked, the floor went on turning: the plane stands where it would stand now, and the trace in the sand is new. */
+  protected skip(seconds: number): boolean {
+    const a = turnRate(this.num('lat'), this.num('earth')) * seconds; if (this.held) return false;
+    this.turned += a; this.b = turned(this.b, a); this.sand.clear(0); return true;
+  }
   protected tick(dt: number, i: FrameInfo): void {
     const w = turnRate(this.num('lat'), this.num('earth')); this.turned += w * dt; if (this.held) return;
     const n = 4, h = dt / n; let moved = false; for (let s = 0; s < n; s++) {

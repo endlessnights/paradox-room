@@ -4,7 +4,7 @@ import { detailState, surfaceArea } from '../../src/rendering/detail';
 import { clampToDef, formatNumber, fromUnit, ParamStore, toUnit } from '../../src/core/params';
 import { parseSave } from '../../src/core/persistence';
 import { Governor, STAGES } from '../../src/core/adaptive';
-import { rateFor, Scheduler, tierFor } from '../../src/scheduler/scheduler';
+import { hzFor, levelFor, Scheduler, tierFor } from '../../src/scheduler/scheduler';
 import { dayState, giWeights, sunDirection } from '../../src/environment/daylight';
 import type { NumberParam, ParamSchema } from '../../src/core/types';
 
@@ -44,7 +44,7 @@ describe('quality governor', () => {
   it('ignores the pause of a hidden tab', () => { const g = new Governor(); for (let i = 0; i < 100; i++) g.update(900, 0.1); expect(g.stage).toBe(0); });
 });
 
-const fake = (id: string, x: number, o: any = {}) => { const root = new THREE.Group(); root.position.set(x, 0, 0); return { id, root, ready: true, annex: [], console: null, def: { size: { w: 2, d: 2, h: 2 } }, update: vi.fn(), ...o } as any; };
+const fake = (id: string, x: number, o: any = {}) => { const root = new THREE.Group(); root.position.set(x, 0, 0); return { id, root, ready: true, wake: () => {}, annex: [], console: null, def: { size: { w: 2, d: 2, h: 2 } }, update: vi.fn(), ...o } as any; };
 const view = (x = 0, z = 6) => { const c = new THREE.PerspectiveCamera(60, 1.6, 0.05, 500); c.position.set(x, 1.6, z); c.lookAt(x, 1, 0); c.updateMatrixWorld(); return c; };
 const open = { raycast: () => null } as any;
 
@@ -65,7 +65,19 @@ describe('simulation scheduler', () => {
     expect(bad.ready).toBe(false); expect(ok.update).toHaveBeenCalledTimes(2);
   });
   it('stands still when time is frozen', () => { const s = new Scheduler(open), e = fake('e', 0); s.add(e); s.freeze = true; s.update(view(), 0.016); expect(e.update).not.toHaveBeenCalled(); });
-  it('tiers have hysteresis', () => { expect(tierFor(7, true, 'active')).toBe('active'); expect(tierFor(7, true, 'near')).toBe('near'); expect(tierFor(1, false, 'active')).toBe('sleep'); expect(rateFor('sleep', 1)).toBe(Infinity); });
+  it('tiers have hysteresis', () => { expect(tierFor(7, true, 'active')).toBe('active'); expect(tierFor(7, true, 'near')).toBe('near'); expect(tierFor(1, false, 'active')).toBe('sleep'); expect(hzFor(4, 1)).toBe(Infinity); });
+  it('levels: one exhibit in use, hysteresis between the others, out of sight is dormant', () => {
+    expect(levelFor(2, true, false, true, 1)).toBe(0); expect(levelFor(2, true, false, false, 1)).toBe(1); expect(levelFor(50, false, true, false, 4)).toBe(0);
+    expect(levelFor(17, true, false, false, 1)).toBe(1); expect(levelFor(17, true, false, false, 2)).toBe(2); expect(levelFor(37, true, false, false, 2)).toBe(2); expect(levelFor(37, true, false, false, 3)).toBe(3); expect(levelFor(1, false, false, false, 0)).toBe(4);
+  });
+  it('the exhibit in use never waits for the budget', () => {
+    const busy = () => { const t = performance.now(); while (performance.now() - t < 3); }, s = new Scheduler(open), all = [0, 3, 6, 9].map((x, i) => fake(`e${i}`, x, { update: vi.fn(busy) })), c = view(0, 3.5); for (const e of all) s.add(e); s.tune.budget = 4;
+    for (let i = 0; i < 40; i++) s.update(c, 1 / 60); expect(s.entries[0].level).toBe(0); expect(all[0].update).toHaveBeenCalledTimes(40); expect(all[1].update.mock.calls.length + all[2].update.mock.calls.length).toBeLessThan(80); expect(s.stats.background).toBeLessThan(8);
+  });
+  it('tells a woken exhibit how long it slept', () => {
+    const s = new Scheduler(open), e = fake('e', 0, { wake: vi.fn() }), c = view(0, 5), away = view(0, 5); away.lookAt(0, 1.6, 50); away.updateMatrixWorld(); s.tune.prime = false; s.add(e); s.update(c, 1 / 60);
+    for (let i = 0; i < 600; i++) s.update(away, 1 / 60); s.update(c, 1 / 60); expect(e.wake).toHaveBeenCalledTimes(1); expect(e.wake.mock.calls[0][0]).toBeGreaterThan(8.5);
+  });
 });
 
 describe('daylight', () => {

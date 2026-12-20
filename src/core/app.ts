@@ -27,6 +27,7 @@ import { Player } from '../physics/player';
 import { Interaction } from '../interaction/interaction';
 import { ConsoleSystem } from '../interaction/consoles';
 import { Scheduler } from '../scheduler/scheduler';
+import { ZoneView } from '../environment/zones';
 import { AudioEngine } from '../audio/audio';
 import { Hud } from '../ui/hud';
 import { Menu } from '../ui/menu';
@@ -62,6 +63,7 @@ export class App {
   readonly catalogue: ExperimentDef[] = [];
   /** Draw submission: what did not change is drawn with the buffers it already has. */
   fast!: FastPath;
+  private readonly floorSight = new ZoneView(); private readonly mirrored = new WeakSet<THREE.Camera>(); private readonly eye = new THREE.Vector3(); private retake = 0; private held: AppEntry['exp'] | null = null; private heldFor = 0;
   private dust: Dust | null = null; private dustTime = 0;
   readonly governor = new Governor();
   readonly entries: AppEntry[] = [];
@@ -108,7 +110,7 @@ export class App {
     this.physics = await Physics.create();
     this.arch = new Architecture(this.lib, this.atlas); this.scene.add(this.arch.group); own(this.arch.group, { drawStamp: 0 });
     this.physics.addStatic(this.arch.colliders);
-    this.floor = new AtriumFloor(this.lib); this.scene.add(this.floor.mesh);
+    this.newFloor();
     this.land = new Landscape(); this.scene.add(this.land.group);
     this.rig = new LightRig(this.arch.lamps, P.shadowSize, backend === 'webgpu' ? P.shadowSpots : 0); this.scene.add(this.rig.group, this.gi.grid);
     this.keys = new KeySpots(this.rig.keySpots);
@@ -122,8 +124,8 @@ export class App {
     this.interaction = new Interaction(this.camera, this.physics, this.player);
     this.consoles = new ConsoleSystem(this.lib, this.interaction, P.level <= 1 ? 4 : 7, P.level <= 1 ? 1000 : 1350);
     this.scene.add(this.consoles.group);
-    this.portals = new PortalSystem(renderer, this.scene);
-    this.scheduler = new Scheduler(this.physics);
+    this.portals = new PortalSystem(renderer, this.scene); this.portals.onCamera = (c) => this.fast.name(c, 'portals');
+    this.scheduler = new Scheduler(this.physics); this.fast.look(this.camera, this.scheduler.view);
     this.probes = new ProbeSet(renderer, this.scene, this.env, this.gi); this.probes.onChange = () => this.fast.bump();
     this.pipe = new Pipeline(renderer, this.scene, this.camera, this.rig.sun, backend === 'webgpu');
     this.hud = new Hud(); this.menu = new Menu(this, this.hud.root); this.photo = new PhotoMode(this); this.dev = new DevPanel(this); this.reader = new Reader(this.hud.root);
@@ -138,7 +140,7 @@ export class App {
       exp.root.position.set(...p.at); exp.root.rotation.y = p.rot;
       this.entries.push({ def: exp.def, exp, at: p.at, rot: p.rot, state: 'wait' });
     }
-    this.furniture = new Furnishing(this.lib, this.atlas, this.entries); this.physics.addStatic(this.furniture.colliders); this.scene.add(this.furniture.group); own(this.furniture.group, { drawStamp: 0 }); this.floor.skip = () => this.unreflected();
+    this.furniture = new Furnishing(this.lib, this.atlas, this.entries); this.physics.addStatic(this.furniture.colliders); this.scene.add(this.furniture.group); own(this.furniture.group, { drawStamp: 0 });
     this.save = q.has('fresh') || this.solo ? { v: 1, exps: {} } : loadState();
     this.spawn();
     this.consoles.onFeedback = (k, at) => this.audio.ui(k, at);
@@ -189,7 +191,7 @@ export class App {
       e.exp.deserialize(this.save.exps[e.def.id]);
       e.exp.update(1 / 60, { tier: 'active', distance: 1, realDt: 1 / 60, frame: 0 });
       e.exp.root.updateMatrixWorld(true); await viewsSettled(); await this.pipe.precompileObject(e.exp.root, this.streaming ? () => new Promise((r) => requestAnimationFrame(() => r())) : undefined);
-      this.scheduler.add(e.exp); this.rig.sunDirty = true;
+      this.scheduler.add(e.exp); this.roots.set(e.exp.root, e.exp); this.rig.sunDirty = true;
       e.state = 'ready';
     } catch (err) {
       e.state = 'failed'; e.error = String((err as Error)?.stack ?? err); console.error(`Exhibit ${e.def.id} could not be built`, err);
@@ -272,9 +274,13 @@ export class App {
     this.pipe.build(p); this.resize(); this.portals.setQuality(p); this.dust?.setAmount(p.dust / 1.5); this.detail.bias = (p.level <= 1 ? 1.8 : 1) + 0.45 * this.governor.stage; this.ctx && (this.ctx.quality = p);
     if (full) {
       this.rig.setKeyCount(this.backend === 'webgpu' ? p.shadowSpots : 0); this.keys = new KeySpots(this.rig.keySpots); this.keys.apply(this.day);
-      this.scene.remove(this.floor.mesh); this.floor.mesh.geometry.dispose(); (this.floor.mesh.material as THREE.Material).dispose(); this.floor = new AtriumFloor(this.lib); this.floor.skip = () => this.unreflected(); this.scene.add(this.floor.mesh);
+      this.scene.remove(this.floor.mesh); this.floor.mesh.geometry.dispose(); (this.floor.mesh.material as THREE.Material).dispose(); this.newFloor();
       for (const e of this.entries) if (e.state === 'ready') e.exp.setQuality(p);
     }
+  }
+  private newFloor(): void {
+    this.floor = new AtriumFloor(this.lib); this.floor.skip = () => (this.furniture ? this.unreflected() : []); this.scene.add(this.floor.mesh);
+    this.floor.onCamera = (m, of) => { if (this.mirrored.has(m)) return; this.mirrored.add(m); this.fast.name(m, 'floor reflection'); if (of === this.camera) this.fast.look(m, this.floorSight); };
   }
   switchBackend(): void { settings.set('backend', this.backend === 'webgpu' ? 'webgl2' : 'webgpu'); this.persist(); location.reload(); }
   resize(): void {
@@ -371,12 +377,12 @@ export class App {
     if (this.inside) { this.inside.insideView!.update(this.camera, dt); this.camera.updateMatrixWorld(); }
     else P.applyTo(this.camera);
     if (this.photo.active && this.photo.roll) { this.camera.rotateZ((-this.photo.roll * Math.PI) / 180); this.camera.updateMatrixWorld(); }
-    const eye = new THREE.Vector3().setFromMatrixPosition(this.camera.matrixWorld);
+    const eye = this.eye.setFromMatrixPosition(this.camera.matrixWorld);
     this.interaction.update(dt, this.locked ? null : this.mouse);
     if (this.locked) { const a = this.interaction.aim; if (a.x || a.y) this.hud.moveReticle((a.x + 1) * innerWidth / 2, (1 - a.y) * innerHeight / 2); else this.hud.moveReticle(null); }
     this.scheduler.viewpoints.length = 0; this.scheduler.viewpoints.push(...this.portals.viewpoints);
-    for (const e of this.scheduler.entries) e.forced = e.exp === this.inside;
-    this.scheduler.update(this.camera, dt);
+    this.inUse(dt); for (const e of this.scheduler.entries) { e.forced = e.exp === this.inside; e.touched = e.exp === this.held; }
+    this.scheduler.showAll = this.rig.sunDirty && this.rig.sun.intensity > 0; this.scheduler.update(this.camera, dt); this.floorSight.mirror(eye, this.scheduler.frustum, ['atrium', 'cosmos']);
     if (this.photo.active) this.detail.restore(); else this.detail.update(this.scheduler, this.camera.fov, innerHeight * this.renderer.getPixelRatio());
     this.consoles.update(eye, dt);
     this.keys.update(this.scheduler, dt);
@@ -385,7 +391,7 @@ export class App {
     for (const f of this.updaters) f(dt, this.time);
     this.environment(dt, eye);
     this.audio.update(this.camera, dt);
-    this.rig.update(); this.matrices();
+    if (this.scheduler.showAll) this.rig.update(); this.matrices(); this.amend(dt);
     this.probes.update(eye, dt, this.frameNo % 3 === 0);
     (this.renderer.info as any).reset();
     if (this.tracer?.active) this.tracer.render();
@@ -395,11 +401,27 @@ export class App {
     if (settings.get('adaptive') && this.started && !this.photo.active && !this.streaming && !document.hidden && this.governor.update(raw, dt)) this.applyQuality();
     this.saveTimer += dt; if (this.saveTimer > 6) { this.saveTimer = 0; this.persist(); }
   }
+  /** The exhibit whose handle, knob or loose part the visitor holds, and for three seconds after letting go. */
+  private inUse(dt: number): void {
+    const I = this.interaction, o = I.active?.object ?? null; let x: AppEntry['exp'] | null = null;
+    if (o || I.held) {
+      for (let p: THREE.Object3D | null = o; p && !x; p = p.parent) x = this.roots.get(p) ?? null;
+      if (!x && I.held) x = this.entries.find((e) => e.state === 'ready' && e.exp.owns(I.held!))?.exp ?? null;
+      if (!x && o) x = this.nearestReady(4);
+    }
+    if (x) { this.held = x; this.heldFor = 3; } else if (this.held && (this.heldFor -= dt) < 0) this.held = null;
+  }
+  private roots = new Map<THREE.Object3D, AppEntry['exp']>();
+  /** Shadows and reflections that stay for long are made again once the shaders they missed have arrived. */
+  private amend(dt: number): void {
+    const m = this.fast.missed; if ((this.retake -= dt) > 0 || !m.size) return; this.retake = 0.7;
+    if (m.has('sun shadow')) this.rig.sunDirty = true; if (m.has('probe')) this.probes.retake(); m.clear();
+  }
   /** World matrices once per frame and only where something can have moved; the renderer would walk the whole museum for every single pass. */
   private matrices(): void {
-    const still = new Set<THREE.Object3D>([this.arch.group, this.furniture.group]), n = this.frameNo;
-    this.scheduler.entries.forEach((e, i) => { if (!e.exp.root.visible || (e.tier !== 'active' && e.tier !== 'near' && e.pending > 0 && (n + i) % 8)) still.add(e.exp.root); });
-    for (const o of this.scene.children) if (!still.has(o)) o.updateMatrixWorld();
+    const n = this.frameNo;
+    for (const e of this.scheduler.entries) if (e.exp.root.visible && (e.level === 0 || e.exp.drawStamp !== e.placed)) { e.placed = e.exp.drawStamp; e.exp.root.updateMatrixWorld(); }
+    for (const o of this.scene.children) if (o !== this.arch.group && o !== this.furniture.group && !this.roots.has(o)) o.updateMatrixWorld();
     if (n % 2 === 0) for (const h of this.furniture.hands) { h.h.updateMatrixWorld(); h.m.updateMatrixWorld(); h.p.updateMatrixWorld(); }
   }
   /** The floor of the atrium reflects the atrium and whatever stands close to the visitor. */

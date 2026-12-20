@@ -8,7 +8,9 @@ import { ModelKit, type ColliderSpec } from '../geometry/kit';
 import type { MaterialLibrary } from '../materials/library';
 import type { LabelAtlas } from '../geometry/labels';
 import type { ExperimentDef } from '../core/types';
-import { PLAN, hallAt, hallsInSight } from './plan';
+import { PLAN } from './plan';
+import { cellOf } from './zones';
+import { bound, inZones, reachOf } from '../rendering/fastpath';
 import { armchair, bench, bigGlobe, board, bookcase, clockCase, frame, gasBottles, pipes, plant, rack, radiator, random, rug, sideTable, stool, vitrine, type FlatMats, type Rnd } from './furniture';
 import { blackboards, carpet, engravings } from './prints';
 
@@ -90,7 +92,7 @@ export class Furnishing {
   readonly group = new THREE.Group();
   readonly colliders: ColliderSpec[] = [];
   readonly hands: { h: THREE.Object3D; m: THREE.Object3D; p: THREE.Object3D }[] = [];
-  private rooms = new Map<string, THREE.Object3D>(); private sight = new Map<string, Set<string>>();
+  private rooms = new Map<string, THREE.Object3D>();
   private M: FlatMats; private kits = new Map<string, ModelKit>();
 
   constructor(private lib: MaterialLibrary, private atlas: LabelAtlas, list: readonly Placed[]) {
@@ -104,6 +106,8 @@ export class Furnishing {
     for (const [name, k] of this.kits) { const g = k.build(name); this.rooms.set(name, g); this.group.add(g); this.colliders.push(...k.colliders); }
     this.clocks();
     this.group.updateMatrixWorld(true);
+    // a hall that cannot be seen is left out with everything in it
+    for (const [name, g] of this.rooms) { const s = new THREE.Box3().setFromObject(g).getBoundingSphere(new THREE.Sphere()); bound(g, reachOf(g, s.center, 0)); if (name !== 'centre') inZones(g, [cellOf(name)]); }
   }
   /** Furniture of the side halls, which the atrium floor does not reflect. */
   *sideRooms(): Iterable<THREE.Object3D> { for (const [id, g] of this.rooms) if (id !== 'centre' && id !== 'atrium' && id !== 'lounge') yield g; }
@@ -182,9 +186,6 @@ export class Furnishing {
   }
   /** The clocks show the time of day chosen in the settings. */
   update(time: number, hour: number, eye: THREE.Vector3): void {
-    // only the furniture of halls that can be seen from here is drawn (portals of the building never lead into another hall); from outside everything is
-    const h = hallAt(eye.x, eye.y, eye.z), all = !h && eye.y > -20; let seen: Set<string> | undefined;
-    if (h) { seen = this.sight.get(h.id); if (!seen) this.sight.set(h.id, (seen = hallsInSight(h.id))); }
-    for (const [id, g] of this.rooms) if (id !== 'centre') g.visible = all || !!seen?.has(id); else g.visible = all || !!h;
+    this.group.visible = eye.y > -20; // the hidden rooms lie deep below the museum
     for (const c of this.hands) { c.h.rotation.z = (-hour / 12) * Math.PI * 2; c.m.rotation.z = -(hour % 1) * Math.PI * 2; c.p.rotation.z = 0.055 * Math.sin(time * Math.PI); } }
 }

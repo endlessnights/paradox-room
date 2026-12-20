@@ -78,6 +78,7 @@ export class PortalSystem {
   /** Virtual eye positions of the portals rendered this frame; the scheduler keeps what they see awake. */
   readonly viewpoints: THREE.Vector3[] = [];
   rendered = 0;
+  onCamera: (c: THREE.Camera) => void = () => {};
   private cams: THREE.PerspectiveCamera[] = [];
   private quality!: QualityProfile;
   private prevEye = new THREE.Vector3();
@@ -105,7 +106,7 @@ export class PortalSystem {
     return crossed;
   }
 
-  private cam(i: number): THREE.PerspectiveCamera { while (this.cams.length <= i) { const c = new THREE.PerspectiveCamera(); c.matrixAutoUpdate = false; this.cams.push(c); } return this.cams[i]; }
+  private cam(i: number): THREE.PerspectiveCamera { while (this.cams.length <= i) { const c = new THREE.PerspectiveCamera(); c.matrixAutoUpdate = false; this.onCamera(c); this.cams.push(c); } return this.cams[i]; }
   private virtual(level: number, base: THREE.PerspectiveCamera, p: Portal): THREE.PerspectiveCamera {
     const c = this.cam(level);
     c.coordinateSystem = base.coordinateSystem; (c as any)._reversedDepth = (base as any)._reversedDepth;

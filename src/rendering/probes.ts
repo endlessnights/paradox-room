@@ -20,14 +20,27 @@ export class ProbeSet {
     this.current = this.previous = this.probes[0];
   }
   invalidate(): void { for (const p of this.probes) p.stale = true; }
+  /** Cubes taken while some shaders were still being made are taken again. */
+  retake(): void { for (const p of this.probes) if (p.ready) p.stale = true; }
+  /** The cube being renewed and its next side: one side per picture, so that a new hour of the day does not hold a frame up. */
+  private job: { p: Probe; side: number } | null = null;
+  private side(p: Probe, i: number): void {
+    const r = this.renderer as any, cam = p.cam as any, rt = r.getRenderTarget(), face = r.getActiveCubeFace(), mip = r.getActiveMipmapLevel(), tex = p.rt.texture as any, auto = tex.mipmapsAutoUpdate;
+    if (cam.coordinateSystem !== r.coordinateSystem) { cam.coordinateSystem = r.coordinateSystem; cam.updateCoordinateSystem(); }
+    if (i === 0) p.cam.updateMatrixWorld(true);
+    tex.mipmapsAutoUpdate = i === 5 ? auto : false; // mipmaps once, after the last side
+    try { r.setRenderTarget(p.rt, i); r.render(this.scene, p.cam.children[i] as THREE.Camera); } finally { tex.mipmapsAutoUpdate = auto; r.setRenderTarget(rt, face, mip); }
+  }
 
   private capture(p: Probe): void {
     p.cam.updateMatrixWorld(true);
-    p.cam.update(this.renderer as any, this.scene);
+    p.cam.update(this.renderer as any, this.scene); this.finish(p); p.stale = false;
+  }
+  private finish(p: Probe): void {
     p.rt.texture.needsPMREMUpdate = true;
     const c = this.gi.sampleL0(p.cam.position);
     p.lum = Math.max(0.004, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
-    p.stale = false; p.ready = true;
+    p.ready = true;
   }
   /** Captures every probe at once (loading, photo mode, tests). */
   captureAll(): void { for (const p of this.probes) this.capture(p); this.bind(); }
@@ -44,9 +57,12 @@ export class ProbeSet {
       if (!best.ready) this.capture(best);
       this.previous = this.current; this.current = best; this.fade = 0;
     }
-    if (allowCapture) {
+    if (allowCapture && this.job) {
+      const j = this.job; this.side(j.p, j.side++);
+      if (j.side > 5) { this.finish(j.p); this.job = null; }
+    } else if (allowCapture) {
       const stale = this.probes.filter((p) => p.stale).sort((a, b) => this.distance(a, eye) - this.distance(b, eye))[0];
-      if (stale) this.capture(stale);
+      if (stale) { stale.stale = false; this.job = { p: stale, side: 0 }; }
     }
     if (this.fade < 1) this.fade = Math.min(1, this.fade + dt / 0.8);
     this.bind();

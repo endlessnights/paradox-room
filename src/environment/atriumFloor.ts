@@ -9,6 +9,7 @@ import { TSL, type N } from '../rendering/tsl';
 import type { MaterialLibrary } from '../materials/library';
 import { UNREFLECTED } from '../rendering/detail';
 import { PLAN } from './plan';
+import { bound, inZones } from '../rendering/fastpath';
 import { settings } from '../settings/settings';
 
 const { Fn, vec2, vec3, vec4, float, uniform, positionWorld, texture, mix, smoothstep, length, dot, abs, Loop, If, color, reflector, normalView, positionViewDirection, fwidth, atan, fract, screenUV, int, min, max, select, sin, cos, time } = TSL;
@@ -17,6 +18,8 @@ export class AtriumFloor {
   readonly mesh: THREE.Mesh;
   readonly reflectStrength = uniform(1);
   private mirror: N = null;
+  /** Told about every camera that looks at the room from below the floor. */
+  onCamera: (mirrored: THREE.Camera, of: THREE.Camera) => void = () => {};
   /** Things that are left out of the reflection. */
   skip: () => Iterable<THREE.Object3D> = () => [];
 
@@ -88,7 +91,7 @@ export class AtriumFloor {
     const scale = settings.profile.reflections;
     if (scale > 0) {
       const mir = (this.mirror = reflector({ resolutionScale: scale, generateMipmaps: true, bounces: false, samples: settings.profile.msaa }));
-      const base = (mir as any).reflector, cam = base.getVirtualCamera.bind(base); base.getVirtualCamera = (c: THREE.Camera) => { const v = cam(c); v.layers.mask = c.layers.mask & ~(1 << UNREFLECTED); return v; };
+      const base = (mir as any).reflector, cam = base.getVirtualCamera.bind(base); base.getVirtualCamera = (c: THREE.Camera) => { const v = cam(c); v.layers.mask = c.layers.mask & ~(1 << UNREFLECTED); this.onCamera(v, c); return v; };
       const draw = base.updateBefore.bind(base); base.updateBefore = (f: any) => { const off: THREE.Object3D[] = []; for (const o of this.skip()) if (o.visible) { o.visible = false; off.push(o); } try { return draw(f); } finally { for (const o of off) o.visible = true; } };
       mir.target.rotateX(-Math.PI / 2);
       mir.target.position.set(0, 0.001, cz);
@@ -103,7 +106,7 @@ export class AtriumFloor {
     this.mesh = new THREE.Mesh(g, m);
     this.mesh.position.set(0, 0, cz);
     this.mesh.receiveShadow = true;
-    this.mesh.name = 'atrium-floor';
+    this.mesh.name = 'atrium-floor'; bound(this.mesh, new THREE.Sphere(new THREE.Vector3(0, 0, cz), Math.hypot(w, d) / 2)); inZones(this.mesh, ['atrium', 'cosmos']);
     if (this.mirror) this.mesh.add(this.mirror.target), (this.mirror.target.position.z = 0);
   }
 }

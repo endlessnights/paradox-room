@@ -179,6 +179,8 @@ export class BlackHole extends Experiment {
   protected onReset(): void { this.spin.value = 0; }
   protected getState(): unknown { return { s: +(this.spin.value % 3400).toFixed(2) }; }
   protected setState(v: any): void { if (Number.isFinite(v?.s)) this.spin.value = v.s; }
+  /** The phase is exact for any length of time. */
+  protected skip(seconds: number): boolean { this.tick(seconds); return true; }
   protected tick(dt: number): void { this.spin.value += dt * this.num('rate'); }
   protected frame(dt: number, i: FrameInfo): void {
     this.apply(1 - Math.exp(-5 * dt)); const cam = this.ctx.camera, eye = this.eye.setFromMatrixPosition(cam.matrixWorld).distanceTo(this.mid.set(0, CY, 0).applyMatrix4(this.root.matrixWorld)), px = (2 * Math.tan((cam.fov * Math.PI) / 360)) / Math.max(200, this.ctx.renderer.domElement.height);

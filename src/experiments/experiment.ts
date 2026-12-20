@@ -107,6 +107,7 @@ export abstract class Experiment implements ConsoleTarget {
     return p;
   }
   protected props: Prop[] = [];
+  owns(p: Prop): boolean { return this.props.includes(p); }
   /** Coloured light thrown on the surroundings. No shadows; keep `range` small. */
   protected glow(color: number, intensity: number, range: number, at: [number, number, number]): THREE.PointLight {
     const l = new THREE.PointLight(color, intensity, range, 2); l.position.set(...at); l.layers.set(1); this.root.add(l); return l;
@@ -166,6 +167,10 @@ export abstract class Experiment implements ConsoleTarget {
     else if (!this.paused) { const h = Math.min(0.1, dt * this.speed); this.time += h; this.tick(h, info); }
     this.frame(info.realDt, info);
   }
+  /** Called when the scheduler wakes the exhibit after `seconds` without updates. A simulation goes on from where it stopped; what is known in closed form is put to where it would be by now. */
+  wake(seconds: number): void { if (this.ready && !this.paused && seconds > 0.2) { const h = seconds * this.speed; if (this.skip(h)) this.time += h; } }
+  /** Moves the model ahead by any length of time at once. Returns false when the model cannot do that. */
+  protected skip(_seconds: number): boolean { return false; }
   step(): void { this.paused = true; this.stepPending++; this.ctx?.consoles.markDirty(this); }
   reset(): void {
     this.drawStamp++; this.params.resetAll(); this.paused = false; this.speed = 1; this.time = 0;
