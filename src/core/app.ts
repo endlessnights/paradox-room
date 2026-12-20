@@ -44,6 +44,10 @@ import { clearState, loadState, saveState, type SaveFile } from './persistence';
 import { loadPlacements } from '../exhibits/registry';
 import type { Experiment, ExperimentContext } from '../experiments/experiment';
 import type { ExperimentDef } from './types';
+import { Group } from '../group/session';
+import { GroupUI } from '../group/ui';
+import { serverUrl } from '../group/net';
+import { Visits } from '../group/visits';
 
 export interface AppEntry { def: ExperimentDef; exp: Experiment; at: [number, number, number]; rot: number; state: 'wait' | 'building' | 'ready' | 'failed'; error?: string }
 const tick = () => new Promise<void>((r) => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
@@ -51,7 +55,7 @@ const SUBS: Partial<Record<HallSpec['id'], ReturnType<typeof L>>> = {
   atrium: L('Тень четырёхмерного тела', 'The shadow of a four-dimensional body'), topology: L('Поверхности с одной стороной и узлы', 'One-sided surfaces and knots'), fourd: L('Многогранники и вращения в 4D', 'Polytopes and rotations in 4D'), optics: L('Линзы, лазеры, интерференция', 'Lenses, lasers, interference'), quantum: L('Вероятности по одной частице', 'Probability, one particle at a time'), illusions: L('Обойдите каждый предмет кругом', 'Walk round every object'), noneuclid: L('Здесь прямые ведут себя иначе', 'Straight lines behave differently here'), chaos: L('Одинаковое начало, разный конец', 'Same beginning, different ending'), fractals: L('Бесконечная детализация', 'Endless detail'), cosmos: L('Гравитация и свет', 'Gravity and light'), waves: L('Вода, звук, магниты', 'Water, sound, magnets'), mathart: L('Красота, которую можно вычислить', 'Beauty that can be computed'),
 };
 
-const _safe = new THREE.Vector3(), _at = new THREE.Vector3();
+const _safe = new THREE.Vector3(), _pick = new THREE.Vector3(), _at = new THREE.Vector3();
 export class App {
   renderer!: THREE.WebGPURenderer;
   backend!: BackendName;
@@ -73,6 +77,8 @@ export class App {
   readonly governor = new Governor();
   readonly entries: AppEntry[] = [];
   hall: HallSpec | null = null;
+  /** Group sessions; null when no group server is configured, then the museum never touches the network. */
+  group: Group | null = null; groupUI: GroupUI | null = null; visits: Visits | null = null;
   day!: DayState;
   readonly profiler = new Profiler(this);
   readonly frameStats = { calls: 0, tris: 0, compute: 0, cpu: 0 };
@@ -135,6 +141,7 @@ export class App {
     this.probes = new ProbeSet(renderer, this.scene, this.env, this.gi); this.probes.onChange = () => this.fast.bump();
     this.pipe = new Pipeline(renderer, this.scene, this.camera, this.rig.sun, backend === 'webgpu');
     this.hud = new Hud(); this.menu = new Menu(this, this.hud.root); this.photo = new PhotoMode(this); this.dev = new DevPanel(this); this.reader = new Reader(this.hud.root);
+    const base = serverUrl(); if (base) { this.group = new Group(this, base); this.groupUI = new GroupUI(this, this.group); this.interaction.gate = (i) => this.group!.gate(i); this.visits = new Visits(base, this.group); }
     if (backend === 'webgpu') { this.tracer = new PathTracer(this); this.dust = new Dust(this.scene, this.rig.sun); this.dust.apply(this.day); }
     this.ctx = { renderer, backend, scene: this.scene, camera: this.camera, lib: this.lib, atlas: this.atlas, physics: this.physics, interaction: this.interaction, consoles: this.consoles, player: this.player, audio: this.audio, portals: this.portals, quality: P, museum: { exhibits: this.entries, go: (id) => void this.teleport(id), goHall: (id) => this.teleportHall(id) } };
     this.portals.cullables = () => this.bulk(); this.portals.shadowsPending = () => this.rig.sun.shadow.needsUpdate || this.rig.keySpots.some((l) => l.shadow.needsUpdate); this.portals.setQuality(P); this.resize(); this.applyQuality();
@@ -222,15 +229,28 @@ export class App {
   }
   async teleport(id: string): Promise<void> {
     const e = this.entry(id); if (!e) return;
-    this.leaveInside(); this.pipe.fade.value = 0; this.viewOf(e);
+    this.leaveInside(); this.pipe.fade.value = 0; this.viewOf(e); this.group?.jumped();
     if (e.state !== 'ready') { this.hud.toast(L('Экспонат ещё собирают', 'The exhibit is still being assembled')); await this.ensure(e); }
   }
   teleportHall(id: string): void {
-    const hl = HALLS.find((x) => x.id === id); if (!hl) return;
+    const hl = HALLS.find((x) => x.id === id); if (!hl) return; this.group?.jumped();
     this.leaveInside(); this.pipe.fade.value = 0; this.player.fly = this.player.noclip = false; this.player.setUp(new THREE.Vector3(0, 1, 0), true);
     const cx = (hl.min[0] + hl.max[0]) / 2, cz = (hl.min[2] + hl.max[2]) / 2, side = Math.sign(cx);
     if (!side) this.player.teleport(new THREE.Vector3(0, 0.05, Math.min(hl.max[2] - 2, 21)), 0, 0.05);
     else this.player.teleport(new THREE.Vector3(side * 15.6, hl.min[1] + 0.05, cz), (side * -Math.PI) / 2, -0.02);
+  }
+  /** Puts the visitor on a floor spot through the usual fade (group sessions). */
+  goto(p: THREE.Vector3, yaw: number): void { this.leaveInside(); this.interaction.drop(); this.pipe.fade.value = 0; this.player.fly = this.player.noclip = false; this.player.setUp(new THREE.Vector3(0, 1, 0), true); this.player.teleport(p, yaw, 0); }
+  /** First surface along a ray: walls and floors from the colliders, exhibits from their meshes. For the pointer, once per click. */
+  pick(ray: THREE.Ray, max: number): { point: THREE.Vector3; normal: THREE.Vector3 } | null {
+    let best = this.physics.raycast(ray.origin, ray.direction, max) ?? max, normal: THREE.Vector3 | null = null; const rc = new THREE.Raycaster(ray.origin, ray.direction, 0.05, best); rc.layers.enableAll(); const hits: THREE.Intersection[] = [];
+    for (const e of this.entries) {
+      if (e.state !== 'ready' || !e.exp.root.visible) continue; const c = _pick.set(...e.at); if (ray.distanceSqToPoint(c) > (Math.hypot(e.def.size.w, e.def.size.d, e.def.size.h) / 2 + 0.5) ** 2 || c.distanceTo(ray.origin) > best + 5) continue;
+      e.exp.root.traverseVisible((o: any) => { if (!o.isMesh || o.isInstancedMesh || o.geometry?.isInstancedBufferGeometry || !o.geometry?.attributes?.position || o.material?.transparent) return; try { o.raycast(rc, hits); } catch { /* exotic geometry */ } });
+    }
+    for (const x of hits) if (x.distance < best) { best = x.distance; normal = x.face ? x.face.normal.clone().transformDirection(x.object.matrixWorld) : null; }
+    if (best >= max) return null; if (!normal) normal = ray.direction.clone().negate();
+    return { point: ray.origin.clone().addScaledVector(ray.direction, best), normal };
   }
   resetAll(): void { for (const e of this.entries) if (e.state === 'ready') e.exp.reset(); this.save.exps = {}; for (const p of this.physics.props) this.physics.resetProp(p); clearState(); }
   nearestReady(max = 5): Experiment | null { return this.scheduler.nearest(max)?.exp ?? null; }
@@ -343,6 +363,7 @@ export class App {
       if (e.button !== 0) return;
       this.interaction.update(0, this.locked ? null : this.mouse);
       if (this.reader.open) { this.reader.close(); return; }
+      if (this.group?.pointer && !this.menu.open && this.group.place(this.interaction.ray)) return;
       const used = this.interaction.press(e.ctrlKey);
       if (!used && !this.locked && !this.menu.open && !this.photo.active) this.lock(); else if (used && !this.locked) cv.setPointerCapture(e.pointerId);
     });
@@ -363,6 +384,10 @@ export class App {
     if (this.reader.open && (c === 'KeyE' || c === 'Escape' || c === 'Tab')) { this.reader.close(); return; }
     if (c === 'Tab') this.menu.toggle(); else if (c === 'KeyM') this.menu.toggle('map');
     else if (c === 'Escape') { if (this.menu.open) this.menu.close(); else if (this.photo.active) this.photo.exit(); else this.leaveInside(); } else if (this.menu.open) return;
+    else if (this.group?.room && c === 'KeyG') { if (this.group.canPoint) { this.group.setPointer(!this.group.pointer); this.hud.toast(this.group.pointer ? L('Указка включена: щелчок ставит метку', 'Pointer on: click to place a mark') : L('Указка выключена', 'Pointer off')); } else this.hud.toast(L('Указка у ведущего. Попросить её можно в Tab → Группа', 'The leader has the pointer. Ask for it in Tab → Group')); }
+    else if (this.group?.room && (c === 'Delete' || c === 'Backspace')) this.group.unmark('me');
+    else if (this.group?.room && (c === 'Enter' || c === 'NumpadEnter')) this.groupUI?.focusChat();
+    else if (this.group?.locked && (c === 'KeyX' || c === 'KeyR' || c === 'BracketLeft' || c === 'BracketRight')) this.hud.toast(L('Идёт демонстрация: экспонатом управляет ведущий', 'A demonstration is on: the leader runs the exhibit'), 2);
     else if (c === 'KeyE') { if (!this.locked) this.interaction.update(0, this.mouse); this.interaction.press(this.fine); }
     else if (c === 'KeyF' && !this.photo.active) { const P = this.player; P.fly = !P.fly; if (!P.fly) P.noclip = false; this.hud.toast(P.fly ? L('Свободный полёт: Space вверх, C вниз', 'Free flight: Space up, C down') : L('Снова на ногах', 'Back on your feet')); }
     else if (c === 'KeyN' && this.player.fly) this.player.noclip = !this.player.noclip;
@@ -421,6 +446,7 @@ export class App {
     if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     if (this.inside) { this.inside.insideView!.update(this.camera, dt); this.camera.updateMatrixWorld(); }
     else P.applyTo(this.camera);
+    this.group?.update(dt);
     if (this.photo.active && this.photo.roll) { this.camera.rotateZ((-this.photo.roll * Math.PI) / 180); this.camera.updateMatrixWorld(); }
     const eye = this.eye.setFromMatrixPosition(this.camera.matrixWorld);
     this.interaction.update(dt, this.locked ? null : this.mouse);
@@ -529,7 +555,8 @@ export class App {
     if (b && this.player.up.y > 0.99 && hallAt(P.x, P.y, P.z)) this.save.player = { p: [+P.x.toFixed(3), +P.y.toFixed(3), +P.z.toFixed(3)], yaw: +this.player.yaw.toFixed(4), pitch: +this.player.pitch.toFixed(4), fly: this.player.fly || undefined };
   }
   persist(): void {
-    if (this.solo || this.q.has('fresh')) return;
+    // a participant's exhibits show the leader's demonstration: their own saved museum stays as it was
+    if (this.solo || this.q.has('fresh') || this.group?.guest) return;
     this.notePlayer();
     for (const e of this.entries) if (e.state === 'ready') { const s = e.exp.serialize(); if (s) this.save.exps[e.def.id] = s; else delete this.save.exps[e.def.id]; }
     saveState(this.save); settings.save();
