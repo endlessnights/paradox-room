@@ -39,6 +39,7 @@ import { DevPanel } from '../ui/dev';
 import { PhotoMode } from '../photo/photo';
 import { L, setLang, t } from './i18n';
 import { Governor } from './adaptive';
+import { Profiler } from '../debug/profiler';
 import { clearState, loadState, saveState, type SaveFile } from './persistence';
 import { loadPlacements } from '../exhibits/registry';
 import type { Experiment, ExperimentContext } from '../experiments/experiment';
@@ -72,6 +73,7 @@ export class App {
   readonly entries: AppEntry[] = [];
   hall: HallSpec | null = null;
   day!: DayState;
+  readonly profiler = new Profiler(this);
   readonly frameStats = { calls: 0, tris: 0, compute: 0, cpu: 0 };
   /** Per-frame hooks of the environment (dust, clocks and the like). */
   readonly updaters: ((dt: number, time: number) => void)[] = [];
@@ -388,12 +390,12 @@ export class App {
     const raw = this.last ? now - this.last : 16; this.last = now;
     const dt = Math.min(0.1, raw / 1000), t0 = performance.now(), K = this.keysDown, P = this.player;
     this.time += dt; this.frameNo++;
-    this.pipe.release(); this.fast.begin();
+    this.pipe.release(); this.fast.begin(); const X = this.profiler; X.begin();
     const on = (a: string, b: string) => (K.has(a) || K.has(b) ? 1 : 0);
     P.input.z = on('KeyW', 'ArrowUp') - on('KeyS', 'ArrowDown'); P.input.x = on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft'); P.input.y = on('Space', 'Space') - on('KeyC', 'KeyC'); P.input.run = !!on('ShiftLeft', 'ShiftRight');
     if (!this.menu.open) P.update(dt);
     if (this.portals.cross(P)) this.interaction.drop();
-    this.physics.step(dt);
+    this.physics.step(dt); X.mark('physics');
     const fov = this.photo.active ? this.photo.fov : this.inside?.insideView?.fov ?? settings.get('fov');
     if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     if (this.inside) { this.inside.insideView!.update(this.camera, dt); this.camera.updateMatrixWorld(); }
@@ -406,7 +408,7 @@ export class App {
     this.inUse(dt); for (const e of this.scheduler.entries) { e.forced = e.exp === this.inside; e.touched = e.exp === this.held; }
     this.scheduler.showAll = this.rig.sunDirty && this.rig.sun.intensity > 0; this.scheduler.update(this.camera, dt); this.floorSight.mirror(eye, this.scheduler.frustum, ['atrium', 'cosmos']);
     if (this.photo.active) this.detail.restore(); else this.detail.update(this.scheduler, this.camera.fov, innerHeight * this.renderer.getPixelRatio());
-    this.consoles.update(eye, dt);
+    X.mark('culling'); this.consoles.update(eye, dt); X.mark('consoles');
     this.keys.update(this.scheduler, dt);
     this.furniture.update(this.time, settings.get('timeOfDay'), eye);
     this.dust?.update(this.photo.active && this.scheduler.freeze ? this.dustTime : (this.dustTime += dt), eye);
@@ -419,7 +421,7 @@ export class App {
     if (this.tracer?.active) this.tracer.render();
     else { this.portals.render(this.camera, (p) => this.portalHidden(p, eye)); this.pipe.render(); }
     const i = this.renderer.info as any; this.frameStats.calls = i.render.drawCalls; this.frameStats.tris = i.render.triangles; this.frameStats.compute = i.compute?.frameCalls ?? 0; this.frameStats.cpu = performance.now() - t0;
-    this.hud.update(dt); this.dev.frame(raw); if (this.reader.open && P.velocity.length() > 1.2) this.reader.close();
+    X.end(raw); this.hud.update(dt); this.dev.frame(raw); if (this.reader.open && P.velocity.length() > 1.2) this.reader.close();
     if (settings.get('adaptive') && this.started && !this.photo.active && !this.streaming && !document.hidden && this.governor.update(raw, this.frameStats.cpu, dt, { target: settings.profile.fpsCap ? Math.min(settings.profile.fpsCap, settings.profile.target) : settings.profile.target, min: Math.min(settings.profile.minScale, settings.profile.maxScale), max: settings.profile.maxScale })) this.adapt();
     this.remember(dt);
   }
