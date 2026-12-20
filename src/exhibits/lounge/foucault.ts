@@ -2,11 +2,13 @@ import * as THREE from 'three/webgpu';
 import { Experiment } from '../../experiments/experiment';
 import { L, t } from '../../core/i18n';
 import type { FrameInfo } from '../../core/types';
-import { amplitude, plane, step, turnHours, turnRate, type Bob, turned } from '../../science/foucault';
+import { advance, crossing, drive, plane, size, step, turnHours, turnRate, type Bob, type Drive } from '../../science/foucault';
 import { Trails } from '../../visual/lines';
 import { INK, Screen, screenCase } from '../../visual/screen';
 
-const LEN = 15.2, TOP = 15.75, W0 = Math.sqrt(9.81 / LEN), AMP = 1.75, RING = 1.86, PINS = 72, TAU = Math.PI * 2, RAIL = 2.55;
+const LEN = 15.2, TOP = 15.75, W0 = Math.sqrt(9.81 / LEN), AMP = 1.75, RING = 1.86, PINS = 72, TAU = Math.PI * 2, RAIL = 2.55, HIT = 0.085, DAMP = 0.0022;
+/** The magnet that keeps the swing going when “Keep swinging” is on. */
+const DRIVE: Drive = { target: AMP, rate: 0.05, floor: 0.15, weak: 0.4 };
 
 /** A fifteen-metre pendulum under the roof of the south hall. It shows that the floor turns, not the pendulum. */
 export class Foucault extends Experiment {
@@ -20,7 +22,7 @@ export class Foucault extends Experiment {
         change: L('Отведите шар рукой и отпустите. Меняйте широту и скорость вращения Земли. Клавиша V поднимает вас под крышу в систему отсчёта звёзд.', 'Draw the ball aside by hand and let go. Change the latitude and the speed of the Earth. The V key lifts you under the roof into the frame of the stars.'),
         observe: L('Шар сбивает штырьки один за другим: плоскость поворачивается. На полюсе за сутки полный круг, на экваторе поворота нет вовсе, в южном полушарии он идёт в обратную сторону.', 'The ball knocks over one pin after another: the plane is turning. At the pole it makes a full circle in a day, on the equator it does not turn at all, in the south it goes the other way round.'),
         math: L('ẍ = −ω²x + 2Ω·sin φ·ẏ\nÿ = −ω²y − 2Ω·sin φ·ẋ\nПериод T = 2π·√(l/g) = 7.8 с\nПолный поворот плоскости:\n23.93 ч / sin φ', 'ẍ = −ω²x + 2Ω·sin φ·ẏ\nÿ = −ω²y − 2Ω·sin φ·ẋ\nPeriod T = 2π·√(l/g) = 7.8 s\nFull turn of the plane:\n23.93 h / sin φ'),
-        limits: L('Качания идут в настоящем времени, а вращение Земли ускорено, иначе поворота пришлось бы ждать больше суток. Поставьте ускорение ×1, и всё будет как в Пантеоне. Отклонения считаются малыми.', 'The swings run in real time, but the rotation of the Earth is sped up, otherwise you would wait more than a day for one turn. Set the factor to ×1 and it behaves as in the Panthéon. Swings are treated as small.'),
+        limits: L('Качания идут в настоящем времени, а вращение Земли ускорено, иначе поворота пришлось бы ждать больше суток. Поставьте ускорение ×1, и всё будет как в Пантеоне. Отклонения считаются малыми, подталкивание — простая модель магнита под полом. Пока на маятник никто не смотрит, он не останавливается: вернувшись, вы застанете его там, где он был бы к этому времени, если только стенд не стоит на паузе.', 'The swings run in real time, but the rotation of the Earth is sped up, otherwise you would wait more than a day for one turn. Set the factor to ×1 and it behaves as in the Panthéon. Swings are treated as small, and the drive is a simple model of the magnet under the floor. While nobody watches, the pendulum does not stop: when you come back it is where it would be by then, unless the exhibit is paused.'),
       },
       params: {
         lat: { type: 'number', label: L('Широта', 'Latitude'), min: -90, max: 90, default: 47, unit: L('°', '°'), digits: 0 },
@@ -59,16 +61,26 @@ export class Foucault extends Experiment {
   private place(): void { const d = new THREE.Vector3(this.b.x, -Math.sqrt(LEN * LEN - this.b.x ** 2 - this.b.y ** 2), -this.b.y).divideScalar(LEN); this.hang.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), d); this.handleObj.position.set(this.b.x, TOP + d.y * LEN, -this.b.y); }
   protected onAction(key: string): void { this.setPins(); if (key === 'start') { this.b = { x: AMP, y: 0, vx: 0, vy: 0 }; this.sand.clear(0); this.turned = 0; } }
   protected onReset(): void { this.onAction('start'); this.place(); }
-  /** Nobody looked, the floor went on turning: the plane stands where it would stand now, and the trace in the sand is new. */
+  /**
+   * Nobody looked, and the pendulum went on: the floor turned, the bob kept swinging, the swing died down or was kept up by the drive.
+   * All of it in closed form, however long the pause. The pins the swing reached on the way are down, the old trace in the sand is gone.
+   */
   protected skip(seconds: number): boolean {
-    const a = turnRate(this.num('lat'), this.num('earth')) * seconds; if (this.held) return false;
-    this.turned += a; this.b = turned(this.b, a); this.sand.clear(0); return true;
+    const w = turnRate(this.num('lat'), this.num('earth')); this.turned += w * seconds; this.last += seconds * this.num('earth') * (TAU / 86164); if (this.held) return true;
+    const d = this.params.bool('push') ? DRIVE : null; this.knock(size(this.b, W0, w), plane(this.b, W0), w, seconds, d);
+    this.b = advance(this.b, W0, w, DAMP, seconds, d); this.sand.clear(0); this.place(); return true;
+  }
+  /** Pins the swing would have reached while the plane turned through the skipped time: only while the swing was wide enough. */
+  private knock(A0: number, p0: number, w: number, T: number, d: Drive | null): void {
+    const reach = RING - HIT, c = crossing(A0, T, DAMP, d, reach); let t0 = 0, t1 = T; if (A0 >= reach) { if (c !== null) t1 = c; } else { if (c === null) return; t0 = c; }
+    const tol = Math.asin(HIT / RING), sweep = Math.abs(w) * (t1 - t0), from = p0 + w * t0, sg = w < 0 ? -1 : 1; let moved = false;
+    for (let p = 0; p < PINS; p++) { if (this.fall[p]) continue; let a = (sg * (this.aim[p] - from) + tol) % Math.PI; if (a < 0) a += Math.PI; if (sweep + 2 * tol >= Math.PI || a <= sweep + 2 * tol) { this.fall[p] = 1; moved = true; } } if (moved) this.drawPins();
   }
   protected tick(dt: number, i: FrameInfo): void {
     const w = turnRate(this.num('lat'), this.num('earth')); this.turned += w * dt; if (this.held) return;
     const n = 4, h = dt / n; let moved = false; for (let s = 0; s < n; s++) {
-      this.b = step(this.b, W0, w, 0.0022, h); if (this.params.bool('push')) { const A = amplitude(this.b, W0), f = 1 + (AMP / Math.max(A, 0.4) - 1) * h * 0.05; if (A > 0.15) { this.b.x *= f; this.b.y *= f; this.b.vx *= f; this.b.vy *= f; } }
-      const r = Math.hypot(this.b.x, this.b.y); if (r > RING - 0.2) for (let p = 0; p < PINS; p++) if (!this.fall[p] && Math.hypot(this.b.x - Math.cos(this.aim[p]) * RING, this.b.y - Math.sin(this.aim[p]) * RING) < 0.085) { this.fall[p] = 0.001; moved = true; if (i.distance < 9) this.ctx.audio.blip(this.root.localToWorld(new THREE.Vector3(this.b.x, 0.05, -this.b.y)), { freq: 1900, dur: 0.07, gain: 0.25, noise: true, q: 3 }); }
+      this.b = step(this.b, W0, w, DAMP, h); if (this.params.bool('push')) this.b = drive(this.b, W0, DRIVE, h);
+      const r = Math.hypot(this.b.x, this.b.y); if (r > RING - 0.2) for (let p = 0; p < PINS; p++) if (!this.fall[p] && Math.hypot(this.b.x - Math.cos(this.aim[p]) * RING, this.b.y - Math.sin(this.aim[p]) * RING) < HIT) { this.fall[p] = 0.001; moved = true; if (i.distance < 9) this.ctx.audio.blip(this.root.localToWorld(new THREE.Vector3(this.b.x, 0.05, -this.b.y)), { freq: 1900, dur: 0.07, gain: 0.25, noise: true, q: 3 }); }
     }
     for (let p = 0; p < PINS; p++) if (this.fall[p] && this.fall[p] < 1) { this.fall[p] = Math.min(1, this.fall[p] + dt * 3.2); moved = true; } if (moved) this.drawPins(); if (this.fall.every((f) => f >= 1)) { this.hush += dt; if (this.hush > 4) { this.hush = 0; this.setPins(); } }
     this.acc += dt; if (this.acc > 0.085) { this.acc = 0; if (this.params.bool('sand')) this.sand.push(0, this.b.x, 0.036, -this.b.y, this.time); else this.sand.push(0, NaN, 0, 0, this.time); } this.sand.flush(this.time); this.place();

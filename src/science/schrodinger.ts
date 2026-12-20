@@ -53,16 +53,47 @@ export class Wave1D {
   probability(from: number, to: number): number { let s = 0; for (let i = 0; i < this.n; i++) { const x = this.x(i); if (x >= from && x < to) s += this.re[i] ** 2 + this.im[i] ** 2; } return s * this.dx; }
 }
 
-export interface Level { n: number; E: number; psi: (x: number) => number }
+/** One bound state. Outside a finite well it falls off as `edge`·e^(−q·(|x| − w/2)) on the right and `parity`·`edge`·… on the left; hard walls have q = Infinity and edge 0. */
+export interface Level { n: number; E: number; psi: (x: number) => number; q: number; edge: number; parity: 1 | -1 }
 /** Bound states of an electron in a box of width `w` centred at 0. Depth in eV above the floor, Infinity for hard walls. */
 export function wellLevels(w: number, depth: number, max = 12): Level[] {
-  const out: Level[] = []; if (!Number.isFinite(depth)) { for (let n = 1; n <= max; n++) { const k = (n * Math.PI) / w, a = Math.sqrt(2 / w); out.push({ n, E: K2M * k * k, psi: (x) => (Math.abs(x) >= w / 2 ? 0 : a * Math.sin(k * (x + w / 2))) }); } return out; }
+  const out: Level[] = []; if (!Number.isFinite(depth)) { for (let n = 1; n <= max; n++) { const k = (n * Math.PI) / w, a = Math.sqrt(2 / w); out.push({ n, E: K2M * k * k, psi: (x) => (Math.abs(x) >= w / 2 ? 0 : a * Math.sin(k * (x + w / 2))), q: Infinity, edge: 0, parity: n % 2 ? 1 : -1 }); } return out; }
   const z0 = (w / 2) * Math.sqrt(depth / K2M); // z tan z or -z cot z = sqrt(z0^2 - z^2)
   for (let n = 1; n <= max; n++) {
     const lo0 = ((n - 1) * Math.PI) / 2; if (lo0 >= z0) break; const even = n % 2 === 1, f = (z: number) => { const q = Math.sqrt(Math.max(0, z0 * z0 - z * z)); return even ? z * Math.sin(z) - q * Math.cos(z) : z * Math.cos(z) + q * Math.sin(z); };
     let a = lo0 + 1e-10, b = Math.min(z0, (n * Math.PI) / 2); const fa = f(a); for (let i = 0; i < 80; i++) { const m = (a + b) / 2; if (f(m) * fa > 0) a = m; else b = m; } const z = (a + b) / 2, k = (2 * z) / w, q = Math.sqrt(Math.max(1e-12, depth / K2M - k * k)), edge = even ? Math.cos(z) : Math.sin(z), norm = 1 / Math.sqrt(w / 2 + 1 / q); // exact for both parities
     const sg = even ? (n % 4 === 1 ? 1 : -1) : n % 4 === 2 ? -1 : 1; // same signs as in the hard box
-    out.push({ n, E: K2M * k * k, psi: (x) => { const s = even ? 1 : Math.sign(x), r = Math.abs(x); return sg * norm * (r <= w / 2 ? (even ? Math.cos(k * x) : Math.sin(k * x)) : s * edge * Math.exp(-q * (r - w / 2))); } });
+    out.push({ n, E: K2M * k * k, psi: (x) => { const s = even ? 1 : Math.sign(x), r = Math.abs(x); return sg * norm * (r <= w / 2 ? (even ? Math.cos(k * x) : Math.sin(k * x)) : s * edge * Math.exp(-q * (r - w / 2))); }, q, edge: sg * norm * edge, parity: even ? 1 : -1 });
   }
   return out;
+}
+
+/**
+ * A state Σ c_n φ_n built of the levels of one well (amplitudes re + i·im), w the width of the well.
+ * Outside the walls every level is a plain exponential, so what lies there is known in closed form however far the tails reach:
+ * close to the top of a shallow well a level can spread over tens of nanometres.
+ */
+export class WellState {
+  constructor(readonly levels: Level[], readonly re: ArrayLike<number>, readonly im: ArrayLike<number>, readonly w: number) {}
+  /** Complex amplitude of the tail of level n on one side, side = −1 left, +1 right. */
+  private tail(n: number, side: number): [number, number] { const l = this.levels[n], k = l.edge * (side > 0 ? 1 : l.parity); return [this.re[n] * k, this.im[n] * k]; }
+  /** Probability between u0 and u1 beyond the wall on one side (u counted from the wall outwards, u1 may be Infinity). */
+  outside(side: number, u0 = 0, u1 = Infinity): number {
+    let s = 0; const L = this.levels, n = L.length; for (let i = 0; i < n; i++) { if (!Number.isFinite(L[i].q)) continue; const [a, b] = this.tail(i, side); if (!a && !b) continue; for (let j = 0; j < n; j++) { if (!Number.isFinite(L[j].q)) continue; const [c, d] = this.tail(j, side), Q = L[i].q + L[j].q; s += (a * c + b * d) * (Math.exp(-Q * u0) - (Number.isFinite(u1) ? Math.exp(-Q * u1) : 0)) / Q; } } return Math.max(0, s);
+  }
+  /** Probability farther than r from the centre, left and right. */
+  beyond(r: number): [number, number] { const u = Math.max(0, r - this.w / 2); return [this.outside(-1, u), this.outside(1, u)]; }
+  density(x: number): number { let a = 0, b = 0; for (let n = 0; n < this.levels.length; n++) { const p = this.levels[n].psi(x); a += this.re[n] * p; b += this.im[n] * p; } return a * a + b * b; }
+  /**
+   * Where the electron is found: drawn from the whole |ψ|², the tails included. The inside is summed on `cells` cells, the outside in closed form;
+   * the three shares are normalised together, so small errors of either never leave probability unaccounted for.
+   */
+  sample(rnd: () => number = Math.random, cells = 512): number {
+    const h = this.w / 2, d = this.w / cells, cum = new Float64Array(cells); let inside = 0; for (let i = 0; i < cells; i++) { inside += this.density(-h + (i + 0.5) * d) * d; cum[i] = inside; }
+    const left = this.outside(-1), right = this.outside(1), total = inside + left + right; if (!(total > 0)) return 0; let u = rnd() * total;
+    if (u < inside) { let lo = 0, hi = cells - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] > u) hi = m; else lo = m + 1; } return -h + (lo + rnd()) * d; }
+    u -= inside; const side = u < left ? -1 : 1; if (side > 0) u -= left; const mass = side > 0 ? right : left, target = Math.min(u, mass * (1 - 1e-12));
+    let a = 0, b = 1 / Math.max(1e-9, Math.min(...this.levels.map((l) => l.q))); for (let i = 0; i < 80 && this.outside(side, 0, b) < target; i++) b *= 2;
+    for (let i = 0; i < 64; i++) { const m = (a + b) / 2; if (this.outside(side, 0, m) < target) a = m; else b = m; } return side * (h + (a + b) / 2);
+  }
 }
